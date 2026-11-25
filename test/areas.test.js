@@ -83,7 +83,7 @@ test(
     );
     assert.match(
       run("git", ["-C", work, "log", "--format=%s", "-1"]),
-      /^wiki: capture work\/concepts\/codename/,
+      /^Capture work\/concepts\/codename/,
     );
     assert.equal(
       read(root, "work/index.md"),

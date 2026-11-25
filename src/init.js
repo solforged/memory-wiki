@@ -63,5 +63,5 @@ export function init(root, { now = new Date() } = {}) {
   };
   git("init", "--quiet");
   git("add", "--", ...Object.keys(files));
-  git("commit", "--quiet", "-m", "wiki: init");
+  git("commit", "--quiet", "-m", "Initialize the wiki");
 }

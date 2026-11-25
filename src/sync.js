@@ -536,7 +536,7 @@ export async function syncArea(
             } else {
               const merge = spawnSync(
                 "git",
-                [...gitIn(dir), "merge", "--quiet", "--no-edit", "-m", `wiki: sync ${name} from ${entry.host}`, peerRef],
+                [...gitIn(dir), "merge", "--quiet", "--no-edit", "-m", `Sync ${name} from ${entry.host}`, peerRef],
                 { encoding: "utf8" },
               );
               if (merge.status === 0) {

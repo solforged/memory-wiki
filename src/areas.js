@@ -176,7 +176,7 @@ export async function createArea(root, config, name, { now = new Date(), env = p
     await runAsync("git", ["-C", dir, "init", "--quiet"]);
     await runAsync("git", ["-C", dir, "config", "guard.exempt", "true"]);
     await runAsync("git", ["-C", dir, "add", "--all"]);
-    await runAsync("git", [...gitIn(dir), "commit", "--quiet", "-m", `wiki: create the ${name} area`]);
+    await runAsync("git", [...gitIn(dir), "commit", "--quiet", "-m", `Create the ${name} area`]);
   } finally {
     lockArea(root, config, name, { force: true });
   }

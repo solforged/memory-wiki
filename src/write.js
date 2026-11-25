@@ -618,7 +618,7 @@ export function capture(
       changes,
       now,
       p.entry,
-      `wiki: capture ${p.id}`,
+      `Capture ${p.id}`,
       env,
     );
     const file = findConcept(concepts(root, config, { areas: [p.area], env }), root, p.id);
@@ -712,7 +712,7 @@ export function deprecate(
       changes,
       now,
       p.entry,
-      `wiki: deprecate ${p.file.id}`,
+      `Deprecate ${p.file.id}`,
       env,
     );
     const updated = findConcept(
@@ -790,7 +790,7 @@ export function writeNow(
       changes,
       now,
       `**Context**: Updated [${NOW_FILE}](${NOW_FILE}).`,
-      `wiki: update ${ref}`,
+      `Update ${ref}`,
       env,
     );
     const page = readNow(root, config, { areas: [area], now: now.getTime(), env })[0];
@@ -830,7 +830,7 @@ export function verify(
       changes,
       now,
       entry,
-      `wiki: verify ${file.id}`,
+      `Verify ${file.id}`,
       env,
     );
     const updated = findConcept(
@@ -849,7 +849,7 @@ export function reindex(root, config, { areas = ["default"], env = process.env }
     withWriteLock(areaDir(root, area), () => {
       const changes = new Changes();
       for (const [abs, text] of renderIndexes(root, config, area, env)) changes.write(abs, text);
-      commit(areaDir(root, area), changes, "wiki: index");
+      commit(areaDir(root, area), changes, "Rebuild the index");
       written.push(...changes.paths);
     });
   }

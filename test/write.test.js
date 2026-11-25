@@ -345,7 +345,7 @@ test("a change is recorded without the signature git is set to make", (t) => {
     { now: NOW },
   );
 
-  assert.equal(run("git", ["-C", root, "log", "--format=%s"]), "wiki: capture entities/kept\n");
+  assert.equal(run("git", ["-C", root, "log", "--format=%s"]), "Capture entities/kept\n");
 });
 
 test("a commit that git refuses leaves no trace of the change", (t) => {

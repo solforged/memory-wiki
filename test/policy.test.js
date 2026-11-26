@@ -190,6 +190,11 @@ test("isSafeReadOnlyWikiCommand accepts only single read-only default-space call
   assert.equal(isSafeReadOnlyWikiCommand("wiki dream --now"), false);
   assert.equal(isSafeReadOnlyWikiCommand("wiki dream undo"), false);
   assert.equal(isSafeReadOnlyWikiCommand("wiki dream status --area work"), false);
+  assert.equal(isSafeReadOnlyWikiCommand("wiki sync status"), true);
+  assert.equal(isSafeReadOnlyWikiCommand("wiki sync schedule status"), true);
+  assert.equal(isSafeReadOnlyWikiCommand("wiki sync"), false);
+  assert.equal(isSafeReadOnlyWikiCommand("wiki sync --push"), false);
+  assert.equal(isSafeReadOnlyWikiCommand("wiki sync status --area work"), false);
   assert.equal(isSafeReadOnlyWikiCommand("wiki now --set"), false);
   assert.equal(isSafeReadOnlyWikiCommand("wiki capture --title x --description y"), false);
   assert.equal(isSafeReadOnlyWikiCommand("wiki lookup x --area work"), false);

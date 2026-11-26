@@ -33,6 +33,7 @@ const VALUE_FLAGS = new Set([
   "--days",
   "--model",
   "--thinking",
+  "--interval",
 ]);
 
 const READ_ONLY_COMMANDS = new Set([
@@ -320,7 +321,7 @@ export function isSafeReadOnlyWikiCommand(command) {
   if (calls.length !== 1) return false;
   const [call] = calls;
   if (call.areas.some((area) => area !== "default")) return false;
-  if (call.subcommand === "dream") {
+  if (call.subcommand === "dream" || call.subcommand === "sync") {
     return (
       (call.positionals[1] === "status" && call.positionals.length === 2) ||
       (call.positionals[1] === "schedule" &&

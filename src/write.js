@@ -49,7 +49,7 @@ function isAlive(pid) {
  * Serializes writes inside one area directory so concurrent subagents or panes
  * never collide on `.git/index.lock` or roll back each other's log/index edits.
  */
-function withWriteLock(dir, fn, timeoutMs = 5000) {
+export function withWriteLock(dir, fn, timeoutMs = 5000) {
   const lockDir = path.join(dir, ".wiki-write.lock");
   const pidFile = path.join(lockDir, "pid");
   const deadline = Date.now() + timeoutMs;

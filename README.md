@@ -74,6 +74,24 @@ Every change is serialized with a lockfile and recorded as one Git commit in the
 
 These commits are not signed, whatever `commit.gpgSign` says: they are made unattended, and a signature would say you wrote them. They use the wiki repository's Git identity, or `memory-wiki <memory-wiki@localhost>` where it has none. Your Git hooks run on them as on any commit.
 
+## Syncing the default space and using Obsidian on mobile
+
+The default space is a standard Git repository (private areas under `.vaults/`, `personal/`, and `work/` stay gitignored and use the encrypted WebDAV flow below). Point `origin` at a private Git host such as a tailnet Forgejo instance (which accepts unattended unsigned commits without triggering GitHub signed-push hooks), then run `wiki sync`:
+
+```sh
+wiki sync                        # fetch, merge/ff, auto-resolve index.md & log.md, reindex, push
+wiki sync --pull                 # fetch & merge only (reindexes if remote edits arrived)
+wiki sync --push                 # push only
+wiki sync status                 # remote, ahead/behind, schedule, and last sync outcome
+wiki sync schedule install       # macOS launchd agent: watches refs/heads (15s debounce) + 10m poll
+wiki sync schedule uninstall
+```
+
+- `wiki sync` shares `.wiki-write.lock` with `wiki capture` and `wiki dream`, skips cleanly when the working tree has uncommitted changes, and aborts cleanly (never leaving conflict markers) if a concept file has a real merge conflict.
+- Background `launchd` runs set `MEMORY_WIKI_DEFAULT_ONLY=1` and `GIT_TERMINAL_PROMPT=0`; use HTTPS with a scoped token in macOS Keychain (or an unattended SSH key) so pushes never block on interactive prompts.
+- **Obsidian vault config:** Track `.obsidian/app.json` with `useMarkdownLinks: true`, `newLinkFormat: "relative"`, `propertiesInDocument: "hidden"`, and `userIgnoreFilters` for `personal/`, `work/`, and `AGENTS.md`. Gitignore `.obsidian/workspace*.json`, `.obsidian/cache`, `.obsidian/plugins/`, and `.trash/`.
+- **Obsidian on iOS:** Clone the Forgejo repo in Working Copy (as an External Repository opened by Obsidian) or GitSync, paired with silent iOS Shortcuts automations on Obsidian open (Pull) and close (Commit & Push). Macs regenerate `index.md` automatically on the next `wiki sync`.
+
 ## Private areas
 
 `.memory-wiki.yml` in the wiki names the private areas, `personal` and `work` by default. Each is an AES-256 encrypted sparse bundle under `.vaults/`, mounted at `<wiki>/<name>` while unlocked. Locked, the mountpoint is an empty directory: no file names and no text are on disk outside the image.

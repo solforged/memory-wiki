@@ -67,6 +67,10 @@ Maintain
                        off-hours default-space consolidation from local agent transcripts
       run:      [--now] [--dry-run] [--force] [--days N] [--model ID] [--thinking LVL]
       schedule: [status|install|uninstall]  (macOS launchd LaunchAgent)
+  sync [run|status|schedule]
+                       sync the default-space Git repository with a remote (e.g. tailnet Forgejo)
+      run:      [--remote NAME] [--pull|--push]
+      schedule: [status|install|uninstall] [--remote NAME] [--interval SEC]  (macOS launchd)
   area [status]        private areas, and whether each is unlocked
   area create|unlock|lock|restore|sync <name>
       lock: [--all] [--force] [--sync]   sync: [--remote URL|DIR] [--pull|--push] [--force]
@@ -129,6 +133,7 @@ function parse(argv) {
         days: { type: "string" },
         model: { type: "string" },
         thinking: { type: "string" },
+        interval: { type: "string" },
       },
     });
   } catch (error) {
@@ -619,6 +624,97 @@ async function main() {
         if (flags["dry-run"] && result.applied.length > 0) {
           for (const a of result.applied) print(`\n=== ${a.kind.toUpperCase()} ${a.id} ===\n${a.preview?.after?.trimEnd() ?? ""}`);
         }
+      }
+      return 0;
+    }
+    case "sync": {
+      if (areas.some((area) => area !== "default")) {
+        throw new UsageError("sync operates on the default space only (use: wiki area sync <name>)");
+      }
+      const [sub = "run", subArg] = rest;
+      const remote = flags.remote?.trim() || "origin";
+      if (sub === "status") {
+        const info = wiki.gitSyncStatus(root, { remote });
+        if (flags.json) json(info);
+        else {
+          const sched = info.schedule.loaded
+            ? "loaded"
+            : info.schedule.installed
+              ? "installed (not loaded)"
+              : "not installed";
+          const syncCounts = info.hasRemoteRef
+            ? `ahead ${info.ahead}, behind ${info.behind}`
+            : info.remoteUrl
+              ? "no remote branch yet"
+              : "no remote configured";
+          const lines = [
+            `Remote:   ${info.remote}${info.remoteUrl ? ` (${info.remoteUrl})` : " (not configured)"}`,
+            `Branch:   ${info.branch ?? "detached"} (${syncCounts}${info.dirty ? ", dirty" : ""})`,
+            `Schedule: ${sched}`,
+            `Last run: ${info.state.lastRunAt ?? "never"}${info.state.lastStatus ? ` (${info.state.lastStatus})` : ""}`,
+          ];
+          if (info.state.lastError) lines.push(`Error:    ${info.state.lastError}`);
+          if (info.state.lastReason) lines.push(`Note:     ${info.state.lastReason}`);
+          print(lines.join("\n"));
+        }
+        return 0;
+      }
+      if (sub === "schedule") {
+        const action = subArg ?? "status";
+        if (action === "status") {
+          const st = wiki.syncLaunchAgentStatus();
+          if (flags.json) json(st);
+          else print(`${st.label}: ${st.loaded ? "loaded" : st.installed ? "installed" : "not installed"}`);
+          return 0;
+        }
+        if (action === "install") {
+          let interval = wiki.DEFAULT_SYNC_INTERVAL;
+          if (flags.interval !== undefined) {
+            interval = Number(flags.interval);
+            if (!Number.isInteger(interval) || interval < 30) {
+              throw new UsageError("--interval takes an integer >= 30 (seconds)");
+            }
+          }
+          const res = wiki.installSyncLaunchAgent({
+            wikiBin: fileURLToPath(import.meta.url),
+            root,
+            remote,
+            interval,
+            cacheDir: wiki.syncCacheDir(),
+            wikiHome: process.env.MEMORY_WIKI_HOME?.trim() || null,
+          });
+          if (flags.json) json(res);
+          else
+            print(
+              `Installed ${res.label} at ${res.plistPath} (remote: ${res.remote}, interval: ${res.interval}s, log: ${res.logPath})`,
+            );
+          return 0;
+        }
+        if (action === "uninstall") {
+          const res = wiki.uninstallSyncLaunchAgent();
+          if (flags.json) json(res);
+          else print(res.removed ? `Uninstalled ${res.label}` : `${res.label} was not installed`);
+          return 0;
+        }
+        throw new UsageError(`unknown sync schedule action "${action}"`);
+      }
+      if (sub !== "run") throw new UsageError(`unknown sync action "${sub}"`);
+      if (flags.pull && flags.push) {
+        throw new UsageError("sync takes at most one of --pull or --push");
+      }
+      const result = wiki.syncDefault(root, config, {
+        remote,
+        pullOnly: Boolean(flags.pull),
+        pushOnly: Boolean(flags.push),
+      });
+      if (flags.json) json(result);
+      else if (result.status === "skipped") print(`sync skipped: ${result.reason}`);
+      else {
+        const parts = [];
+        if (result.pulled) parts.push(`pulled (${result.mergeMode})`);
+        if (result.reindexed) parts.push("reindexed");
+        if (result.pushed) parts.push(`pushed to ${result.remote}`);
+        print(`Synced default space${parts.length > 0 ? `: ${parts.join(", ")}` : ": already up to date"}`);
       }
       return 0;
     }

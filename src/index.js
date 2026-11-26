@@ -53,6 +53,22 @@ export {
   uninstallLaunchAgent,
   validateDreamPlan,
 } from "./dream/index.js";
+export {
+  DEFAULT_SYNC_INTERVAL,
+  DEFAULT_SYNC_THROTTLE,
+  SYNC_LAUNCH_AGENT_LABEL,
+  gitSyncStatus,
+  installSyncLaunchAgent,
+  loadGitSyncState,
+  mergeLogMarkdown,
+  renderSyncLaunchAgentPlist,
+  saveGitSyncState,
+  syncCacheDir,
+  syncDefault,
+  syncLaunchAgentPath,
+  syncLaunchAgentStatus,
+  uninstallSyncLaunchAgent,
+} from "./git-sync.js";
 export { handleAgyHook, handleClaudeHook, hookCacheDir } from "./hooks.js";
 export { init } from "./init.js";
 export { lint } from "./lint.js";

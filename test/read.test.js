@@ -15,7 +15,7 @@ import {
   scan,
   search,
 } from "../src/index.js";
-import { extractLinks, resolveTarget } from "../src/links.js";
+import { conceptLinks, extractLinks, resolveTarget } from "../src/links.js";
 import { staleness, trustTier } from "../src/okf.js";
 import { NOW, concept, tempWiki } from "./helpers.js";
 
@@ -117,6 +117,36 @@ test("code, footnotes and wikilinks are not links (§6.1)", () => {
     extractLinks(markdown).map((link) => link.target),
     ["one.md", "img/shot.png", "two.md"],
   );
+});
+
+test("conceptLinks lists the concepts a body links to and the ones linking back", (t) => {
+  const { root, config } = tempWiki(t, {
+    "projects/wiki.md": concept(
+      "type: Project\ntitle: Wiki",
+      "Uses [Tern](../entities/tern), [itself](wiki.md), [docs](https://example.com) and [gone](../entities/gone.md).\n",
+    ),
+    "entities/tern.md": concept("type: Entity\ntitle: Tern", "Hosts the [wiki plugin](/projects/wiki.md).\n"),
+    "concepts/other.md": concept("type: Concept\ntitle: Other", "Mentions [Tern](../entities/tern.md).\n"),
+  });
+  const files = concepts(root, config);
+  const byId = (id) => files.find((file) => file.id === id);
+  assert.deepEqual(conceptLinks(files, byId("projects/wiki")), {
+    links: [{ id: "entities/tern", title: "Tern" }],
+    backlinks: [{ id: "entities/tern", title: "Tern" }],
+  });
+  assert.deepEqual(
+    conceptLinks(files, byId("entities/tern")).backlinks.map((brief) => brief.id).sort(),
+    ["concepts/other", "projects/wiki"],
+  );
+});
+
+test("formatRecall links only default-space IDs to their files when asked", () => {
+  const info = { id: "entities/tern", path: "/wiki/entities/tern.md", area: "default", title: "Tern", type: "Entity", tier: "unverified", status: "draft", description: "A terminal." };
+  const secret = { ...info, id: "personal/entities/doc", path: "/wiki/personal/entities/doc.md", area: "personal", title: "Doc" };
+  assert.match(formatRecall([info]), /A terminal\. \[entities\/tern\]$/);
+  const linked = formatRecall([info, secret], { links: true });
+  assert.match(linked, /\[entities\/tern\]\(\/wiki\/entities\/tern\.md\)/);
+  assert.match(linked, /\[personal\/entities\/doc\]$/);
 });
 
 const GLOSSARY = {

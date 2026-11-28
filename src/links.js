@@ -102,3 +102,27 @@ export function pathFields(fm) {
   }
   return fields;
 }
+
+/**
+ * The concepts `file`'s body links to, and the concepts whose bodies link to
+ * it, among `files` (the concepts of the areas read), as `{ id, title }`.
+ * A target written without `.md` still finds its concept.
+ */
+export function conceptLinks(files, file) {
+  const byRel = new Map(files.map((other) => [other.rel, other]));
+  const targets = (from) => {
+    const found = new Set();
+    for (const link of extractLinks(from.body)) {
+      const to = resolveTarget(link.target, from.rel);
+      if (to.kind !== "internal") continue;
+      const hit = byRel.get(to.rel) ?? byRel.get(`${to.rel}.md`);
+      if (hit && hit !== from) found.add(hit);
+    }
+    return found;
+  };
+  const brief = (other) => ({ id: other.id, title: other.title });
+  return {
+    links: [...targets(file)].map(brief),
+    backlinks: files.filter((other) => other !== file && targets(other).has(file)).map(brief),
+  };
+}

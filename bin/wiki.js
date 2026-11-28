@@ -400,9 +400,11 @@ async function main() {
       return 0;
     }
     case "show": {
-      const file = wiki.findConcept(read(), root, text());
+      const files = read();
+      const file = wiki.findConcept(files, root, text());
       if (!file) throw new Error(`no concept "${text()}" in ${areas.join(", ")}`);
-      if (flags.json) json({ ...describe(file), frontmatter: file.fm, body: file.body });
+      if (flags.json)
+        json({ ...describe(file), frontmatter: file.fm, body: file.body, ...wiki.conceptLinks(files, file) });
       else
         print(
           `${wiki.formatSummary(describe(file))}\n\n${fs.readFileSync(file.abs, "utf8").trimEnd()}`,
@@ -448,7 +450,10 @@ async function main() {
       return 0;
     }
     case "deprecate": {
-      const by = inferActor(flags.by);
+      // A person who confirmed outside a terminal (the Tern plugin) acts as themselves.
+      const by =
+        flags.by?.trim() ||
+        (process.env.MEMORY_WIKI_HUMAN_CONFIRMED === "1" ? config.human : inferActor(flags.by));
       if (!by) throw new UsageError("deprecate needs --by <producer>/<version> or <scheme>:<id>");
       const result = wiki.deprecate(root, config, text(), {
         by,

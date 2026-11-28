@@ -128,14 +128,18 @@ export function recall(files, text, options = 8) {
   return [...hits.values()].slice(0, limit);
 }
 
-/** The block of text a recall adds to a prompt. */
-export function formatRecall(infos) {
+/**
+ * The block of text a recall adds to a prompt. With `links`, each
+ * default-space ID links to its file (the Tern plugin opens it as an entry).
+ */
+export function formatRecall(infos, { links = false } = {}) {
   const lines = infos.map((info) => {
     const marks = [info.type, info.tier];
     if (info.status === "draft") marks.push("draft");
     if (info.stale) marks.push("stale: check before relying on it");
     const text = info.description || "(no description)";
-    return `- ${info.title} (${marks.join(", ")}): ${text} [${info.id}]`;
+    const ref = links && info.area === "default" ? `[${info.id}](${info.path})` : `[${info.id}]`;
+    return `- ${info.title} (${marks.join(", ")}): ${text} ${ref}`;
   });
   return `Wiki entries for names in this prompt:\n${lines.join("\n")}`;
 }

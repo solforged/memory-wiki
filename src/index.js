@@ -81,6 +81,7 @@ export {
   runsVerify,
   wikiInvocations,
 } from "./policy.js";
+export { conceptLinks } from "./links.js";
 export {
   ageDecryptToFile,
   ageEncrypt,

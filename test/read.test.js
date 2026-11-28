@@ -140,15 +140,6 @@ test("conceptLinks lists the concepts a body links to and the ones linking back"
   );
 });
 
-test("formatRecall links only default-space IDs to their files when asked", () => {
-  const info = { id: "entities/tern", path: "/wiki/entities/tern.md", area: "default", title: "Tern", type: "Entity", tier: "unverified", status: "draft", description: "A terminal." };
-  const secret = { ...info, id: "personal/entities/doc", path: "/wiki/personal/entities/doc.md", area: "personal", title: "Doc" };
-  assert.match(formatRecall([info]), /A terminal\. \[entities\/tern\]$/);
-  const linked = formatRecall([info, secret], { links: true });
-  assert.match(linked, /\[entities\/tern\]\(\/wiki\/entities\/tern\.md\)/);
-  assert.match(linked, /\[personal\/entities\/doc\]$/);
-});
-
 const GLOSSARY = {
   "concepts/sparse-bundle.md": concept(
     "type: Concept\ntitle: Sparse bundle\ndescription: A disk image kept as band files.\nx-memory-wiki-aliases: [sparsebundle]\ntags: [macos, disk]",

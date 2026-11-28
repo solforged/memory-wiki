@@ -7,12 +7,11 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import type { WikiFile } from "../src/bundle.js";
 import * as wiki from "../src/index.js";
 import { inputText, isLocalModel, privateReference, runsVerify } from "../src/policy.js";
+import { type RecallEntry, renderRecall } from "./recall.ts";
 
 type Model = ExtensionContext["model"];
 
 const RECALL = "memory-wiki.recall";
-// In a Tern pane, recall IDs link to their files, which the Tern plugin opens as entry blocks.
-const RECALL_LINKS = { links: Boolean(process.env.TERN_PANE) };
 const NOTE = "memory-wiki.note";
 const TAINT = "memory-wiki.private";
 const ROLES = [
@@ -60,6 +59,13 @@ export default function memoryWiki(pi: ExtensionAPI) {
 
   const exists = () => fs.existsSync(root);
   const config = () => wiki.loadConfig(root);
+
+  // Older recall messages carry no entries and keep omp's default card.
+  pi.registerMessageRenderer(RECALL, (message, { expanded }) => {
+    const entries = (message.details as { entries?: RecallEntry[] } | undefined)?.entries;
+    return entries?.length ? renderRecall(entries, expanded) : undefined;
+  });
+
   const local = (model: Model) => isLocalModel(model, config().localProviders);
   const name = (model: Model) => (model ? `${model.provider}/${model.id}` : "no model");
   const hostedRoles = (ctx: ExtensionContext) => {
@@ -175,13 +181,24 @@ export default function memoryWiki(pi: ExtensionAPI) {
     return {
       message: {
         customType: RECALL,
-        content: wiki.formatRecall(fresh, RECALL_LINKS),
+        content: wiki.formatRecall(fresh),
         display: true,
         attribution: "agent",
         details: {
           ids: fresh.map((info) => info.id),
           revisions: fresh.map((info) => info.revision),
           private: isPrivate,
+          entries: fresh.map(({ id, title, type, tier, status, stale, description, path, area }) => ({
+            id,
+            title,
+            type,
+            tier,
+            status,
+            stale,
+            description,
+            path,
+            area,
+          })),
         },
       },
     };

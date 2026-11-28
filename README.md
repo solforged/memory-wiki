@@ -166,7 +166,7 @@ The Tern plugin shows private entries in its picker while their area is unlocked
 - **Wiki: Review drafts** lists drafts and stale entries in a block.
 - **Wiki: Look up…** opens a default-space entry in a block showing its text, trust, links both ways, and frontmatter.
 - Blocks open beside the focused pane, in its tab.
-- In omp running in a Tern pane, recall IDs link to their entry files. Following a link to a default-space entry file opens the entry block; a link with a line, such as the block's Open file, opens the editor.
+- In omp, recall draws as a folded **Recall** row naming the entries; opened, each title links to its entry file. Following a link to a default-space entry file opens the entry block; a link with a line, such as the block's Open file, opens the editor.
 - Both blocks verify and deprecate with `MEMORY_WIKI_HUMAN_CONFIRMED=1`: a click stands in for the terminal confirmation `wiki verify` asks for and records your `human` actor.
 
 An agent that can click a block's buttons can therefore verify too, as can an agent that types into your terminal.

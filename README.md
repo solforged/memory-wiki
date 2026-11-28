@@ -7,7 +7,7 @@ A personal wiki that agents use as long-term memory. The wiki is an [Open Knowle
 | Library, `wiki` CLI, and harness hooks | `src/`, `bin/wiki.js` | Look up, search, capture, deprecate, review/verify, `now.md`, lint, private areas, and `agy`/`claude` lifecycle hooks |
 | Agent Skill | `skills/memory-wiki/` | Shared skill for Antigravity, Pi, Claude Code, and omp |
 | omp extension | `omp/extension.ts` | `wiki` and `wiki_capture` tools, `/wiki`, prompt recall, and local-model guards |
-| Tern plugin | `tern/` | Picker with preview, lock and unlock commands, lookups for Carly |
+| Tern plugin | `tern/` | Picker, entry and review blocks with Verify, recall IDs that open the entry block, lock and unlock commands, lookups for Carly |
 
 Pi integrates with `wiki` directly through `pi-mono`'s `memory` extension (`now.md` in the cached system prompt, prompt recall, `memory` tool with unconfirmed draft writes, `/memory`, and private-area guards).
 
@@ -159,7 +159,17 @@ These are guardrails for cooperative agents, not a sandbox:
 - A command that builds a private path dynamically at run time is not recognized.
 - Use a dedicated all-local profile (`omp --profile private --offline --no-session` or `--session-dir` inside the unlocked area) for private work so transcripts and auxiliary roles stay local.
 
-The Tern plugin shows private entries in its picker while their area is unlocked. Its Carly functions read the default space only.
+The Tern plugin shows private entries in its picker while their area is unlocked, and opens them in a preview. Its Carly functions and its entry and review blocks read the default space only, since agents can read a block's surface.
+
+### Verifying in Tern
+
+- **Wiki: Review drafts** lists drafts and stale entries in a block.
+- **Wiki: Look up…** opens a default-space entry in a block showing its text, trust, links both ways, and frontmatter.
+- Blocks open beside the focused pane, in its tab.
+- In omp running in a Tern pane, recall IDs link to their entry files. Following a link to a default-space entry file opens the entry block; a link with a line, such as the block's Open file, opens the editor.
+- Both blocks verify and deprecate with `MEMORY_WIKI_HUMAN_CONFIRMED=1`: a click stands in for the terminal confirmation `wiki verify` asks for and records your `human` actor.
+
+An agent that can click a block's buttons can therefore verify too, as can an agent that types into your terminal.
 
 ## Overnight dreaming (`wiki dream`)
 

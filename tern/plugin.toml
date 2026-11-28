@@ -1,7 +1,18 @@
 schema = 1
 id = "memory-wiki"
 name = "Memory Wiki"
-version = "0.1.0"
-description = "Browse your personal memory-wiki in Tern and look up its public entries with Carly."
+version = "0.2.0"
+description = "Browse, review and verify your personal memory-wiki in Tern, and look up its public entries with Carly."
 icon = "note"
+host = "host.luau"
 window = "window.luau"
+
+[[blocks]]
+id = "entry"
+title = "Wiki entry"
+palette = false
+
+[[blocks]]
+id = "review"
+title = "Wiki review"
+icon = "check"

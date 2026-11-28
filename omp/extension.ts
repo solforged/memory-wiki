@@ -11,6 +11,8 @@ import { inputText, isLocalModel, privateReference, runsVerify } from "../src/po
 type Model = ExtensionContext["model"];
 
 const RECALL = "memory-wiki.recall";
+// In a Tern pane, recall IDs link to their files, which the Tern plugin opens as entry blocks.
+const RECALL_LINKS = { links: Boolean(process.env.TERN_PANE) };
 const NOTE = "memory-wiki.note";
 const TAINT = "memory-wiki.private";
 const ROLES = [
@@ -173,7 +175,7 @@ export default function memoryWiki(pi: ExtensionAPI) {
     return {
       message: {
         customType: RECALL,
-        content: wiki.formatRecall(fresh),
+        content: wiki.formatRecall(fresh, RECALL_LINKS),
         display: true,
         attribution: "agent",
         details: {

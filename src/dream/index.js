@@ -1,4 +1,4 @@
-// Dream pipeline orchestrator: guards, headless pi completion, DreamPlan
+// Dream pipeline orchestrator: guards, headless omp completion, DreamPlan
 // validation, guardrailed atomic writes via src/write.js, status, and undo.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -14,7 +14,15 @@ import { timestamp } from "../okf.js";
 import { privateReference } from "../policy.js";
 import { capture, deprecate, reindex, writeNow } from "../write.js";
 import { buildDreamContext, buildDreamPrompts } from "./context.js";
-import { DREAM_MARKER, dreamCacheDir, harvestTranscripts, loadDreamState, saveDreamState } from "./harvest.js";
+import {
+  DREAM_MARKER,
+  SECRET_RE,
+  dreamCacheDir,
+  harvestTranscripts,
+  loadDreamState,
+  saveDreamState,
+  scrubSecrets,
+} from "./harvest.js";
 import {
   LAUNCH_AGENT_LABEL,
   checkAcPower,
@@ -28,8 +36,6 @@ import {
 const VALID_TYPES = new Set(Object.keys(TYPE_DIRS));
 const COOLDOWN_HOURS = 18;
 const MODEL_TIMEOUT_MS = 180_000;
-const SECRET_RE =
-  /\b(?:(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AGE-SECRET-KEY-1[0-9A-Z]{20,}|op:\/\/[^\s"'`<>]+|Bearer\s+[A-Za-z0-9._-]{24,})\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
 
 export function dreamActor(model) {
   const tag = String(model || "unknown")
@@ -71,14 +77,17 @@ function acquireLock(cacheDir) {
   return null;
 }
 
-/** Runs an ephemeral, tool-free headless completion via `pi --print`. */
-export function invokePi({ model, thinking }, { system, user }, { env = process.env } = {}) {
+/** Runs an ephemeral, tool-free headless completion via `omp --print`. */
+export function invokeOmp({ model, thinking }, { system, user }, { env = process.env } = {}) {
   const args = [
     "--print",
     "--no-session",
     "--no-tools",
     "--no-extensions",
-    "--no-mcp",
+    "--no-skills",
+    "--no-rules",
+    "--no-context-files",
+    "--no-title",
     "--model",
     model,
     "--system-prompt",
@@ -86,7 +95,7 @@ export function invokePi({ model, thinking }, { system, user }, { env = process.
     ...(thinking ? ["--thinking", thinking] : []),
   ];
   return new Promise((resolve, reject) => {
-    const child = spawn("pi", args, {
+    const child = spawn("omp", args, {
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...env, MEMORY_WIKI_DEFAULT_ONLY: "1" },
     });
@@ -104,12 +113,12 @@ export function invokePi({ model, thinking }, { system, user }, { env = process.
     child.stdin.on("error", () => {});
     child.on("error", (err) => {
       clearTimeout(timer);
-      reject(new Error(`failed to launch pi: ${err.message}`));
+      reject(new Error(`failed to launch omp: ${err.message}`));
     });
     child.on("close", (code, sig) => {
       clearTimeout(timer);
-      if (timedOut) reject(new Error(`pi timed out after ${MODEL_TIMEOUT_MS / 1000}s`));
-      else if (code !== 0) reject(new Error(`pi exited with ${code ?? sig}: ${(stderr || stdout).trim().slice(0, 500)}`));
+      if (timedOut) reject(new Error(`omp timed out after ${MODEL_TIMEOUT_MS / 1000}s`));
+      else if (code !== 0) reject(new Error(`omp exited with ${code ?? sig}: ${(stderr || stdout).trim().slice(0, 500)}`));
       else resolve(stdout);
     });
     child.stdin.end(user);
@@ -459,7 +468,7 @@ export async function runDream(
     env = process.env,
     sourceDirs,
     checkPower = checkAcPower,
-    invokeModel = invokePi,
+    invokeModel = invokeOmp,
   } = {},
 ) {
   const safeEnv = { ...env, MEMORY_WIKI_DEFAULT_ONLY: "1" };
@@ -624,5 +633,6 @@ export {
   loadDreamState,
   renderLaunchAgentPlist,
   saveDreamState,
+  scrubSecrets,
   uninstallLaunchAgent,
 };

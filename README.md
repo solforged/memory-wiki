@@ -174,7 +174,7 @@ An agent that can click a block's buttons can therefore verify too, as can an ag
 
 ## Overnight dreaming (`wiki dream`)
 
-`wiki dream` runs a single-pass off-hours consolidation over the default space (`MEMORY_WIKI_DEFAULT_ONLY=1`): it incrementally harvests non-tainted Pi, omp, and Antigravity transcripts, checks local `~/src/*` source drift and `wiki lint`, exits at zero cost on quiet nights, calls `pi --print --no-session --no-tools --no-extensions` (default `openai/gpt-6.1-terra`), and applies validated draft writes, `now.md` refreshes (when missing or stale), and atomic commits.
+`wiki dream` runs a single-pass off-hours consolidation over the default space (`MEMORY_WIKI_DEFAULT_ONLY=1`): it incrementally harvests non-tainted `omp`, Claude Code, Antigravity, and legacy Pi transcripts, redacts credential-like tokens, checks local `~/src/*` source drift and `wiki lint`, exits at zero cost on quiet nights, calls `omp --print --no-session --no-tools --no-extensions --no-skills --no-rules --no-context-files --no-title` (default `openai-codex/gpt-6.1-terra`), and applies validated draft writes, `now.md` refreshes (when missing or stale), and atomic commits.
 
 ```sh
 wiki dream --dry-run --days 7   # preview consolidation over the past week without writing

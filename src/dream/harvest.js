@@ -1,12 +1,15 @@
-// Multi-harness transcript harvester (Pi, omp, Antigravity) and state store.
-// Strips tool outputs, thinking, images, and recalled wiki blocks; drops tainted
-// or excluded sessions; and packs a bounded per-project digest.
+// Multi-harness transcript harvester (Pi, omp, Claude Code, Antigravity) and
+// state store. Strips tool outputs, thinking, images, and recalled wiki blocks;
+// redacts credential-like tokens; drops tainted or excluded sessions; and packs
+// a bounded per-project digest.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { privateReference } from "../policy.js";
 
 export const DREAM_MARKER = "<!-- memory-wiki-dream -->";
+export const SECRET_RE =
+  /\b(?:(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AGE-SECRET-KEY-1[0-9A-Z]{20,}|op:\/\/[^\s"'`<>]+|Bearer\s+[A-Za-z0-9._-]{24,})\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_USER_CHARS = 1200;
 const MAX_ASSISTANT_CHARS = 1500;
@@ -99,6 +102,7 @@ function discoverFiles({ home, env, sourceDirs }) {
       path.join(home, ".pi", "agent", "sessions"),
     ],
     omp: [path.join(home, ".omp", "agent", "sessions")],
+    claude: [path.join(env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"), "projects")],
     agy: [path.join(home, ".gemini", "antigravity-cli", "brain")],
   };
   const seen = new Set();
@@ -140,8 +144,18 @@ function agyUserText(raw) {
     .trim();
 }
 
+function claudeUserText(raw) {
+  return String(raw ?? "")
+    .replace(/<(?:system-reminder|local-command-caveat)>[\s\S]*?<\/(?:system-reminder|local-command-caveat)>/g, "")
+    .trim();
+}
+
+export function scrubSecrets(text) {
+  return String(text ?? "").replace(new RegExp(SECRET_RE.source, "gi"), "[redacted]");
+}
+
 function condense(text, limit) {
-  const clean = String(text ?? "")
+  const clean = scrubSecrets(text)
     .replace(/\r\n/g, "\n")
     .replace(/```[\s\S]*?```/g, (b) =>
       b.length > MAX_CODE_BLOCK_CHARS ? `${b.slice(0, 220)}\n…[code omitted]\n\`\`\`` : b,
@@ -236,6 +250,70 @@ function parseTreeSession(filePath, source, sinceMs) {
       ts: m.ts,
     }));
   return { skip: null, source, sessionId, cwd, title, turns, maxTs };
+}
+
+function parseClaudeSession(filePath, sinceMs, { root, areas, home }) {
+  let sessionId = path.basename(filePath, ".jsonl");
+  let cwd = "";
+  let title = "";
+  let maxTs = 0;
+  const graph = [];
+  const messages = [];
+
+  for (const line of fs.readFileSync(filePath, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof obj?.sessionId === "string" && obj.sessionId.trim()) sessionId = obj.sessionId.trim();
+    if (!cwd && typeof obj?.cwd === "string" && obj.cwd.trim()) cwd = obj.cwd.trim();
+    if (obj?.type === "custom-title" && typeof obj.customTitle === "string" && obj.customTitle.trim()) {
+      title = obj.customTitle.trim();
+    } else if (!title && obj?.type === "summary" && typeof obj.summary === "string" && obj.summary.trim()) {
+      title = obj.summary.trim();
+    }
+    if (obj?.isSidechain === true) continue;
+
+    const ts = Date.parse(obj?.timestamp ?? "");
+    if (Number.isFinite(ts) && ts > maxTs) maxTs = ts;
+
+    const isUser = obj?.type === "user" && obj.message?.role === "user" && obj.isMeta !== true;
+    const isAssistant =
+      obj?.type === "assistant" && obj.message?.role === "assistant" && obj.isApiErrorMessage !== true;
+
+    let text = "";
+    if (isUser) text = claudeUserText(textBlocks(obj.message.content));
+    else if (isAssistant) text = textBlocks(obj.message.content);
+
+    const isMessage = Boolean(text);
+    if (obj?.uuid) {
+      graph.push({ id: String(obj.uuid), parentId: obj.parentUuid ? String(obj.parentUuid) : "", isMessage });
+    }
+    if (!isMessage) continue;
+    if (text.includes(DREAM_MARKER)) return { skip: "self" };
+    if (areas.length > 0 && privateReference(text, { root, areas, mounted: [], cwd, home })) {
+      return { skip: "tainted" };
+    }
+    messages.push({
+      id: obj.uuid ? String(obj.uuid) : "",
+      role: isUser ? "user" : "assistant",
+      text,
+      ts: Number.isFinite(ts) ? ts : 0,
+    });
+  }
+
+  const keep = activeBranch(graph);
+  const turns = messages
+    .filter((m) => (!keep || !m.id || keep.has(m.id)) && (m.ts === 0 || m.ts > sinceMs))
+    .map((m) => ({
+      role: m.role,
+      text: condense(m.text, m.role === "user" ? MAX_USER_CHARS : MAX_ASSISTANT_CHARS),
+      ts: m.ts,
+    }));
+  return { skip: null, source: "claude", sessionId, cwd, title, turns, maxTs };
 }
 
 function parseAgySession(filePath, sinceMs, { root, areas, home }) {
@@ -373,7 +451,9 @@ export function harvestTranscripts(
       parsed =
         item.source === "agy"
           ? parseAgySession(item.path, sinceMs, { root, areas, home })
-          : parseTreeSession(item.path, item.source, sinceMs);
+          : item.source === "claude"
+            ? parseClaudeSession(item.path, sinceMs, { root, areas, home })
+            : parseTreeSession(item.path, item.source, sinceMs);
     } catch {
       continue;
     }
@@ -384,6 +464,13 @@ export function harvestTranscripts(
     if (parsed.skip) continue;
     if (isExcluded(parsed.cwd, config.dream.excludePaths, root, areas, home)) {
       skippedExcluded++;
+      continue;
+    }
+    if (
+      areas.length > 0 &&
+      parsed.turns.some((t) => privateReference(t.text, { root, areas, mounted: [], cwd: parsed.cwd || "", home }))
+    ) {
+      skippedTainted++;
       continue;
     }
 

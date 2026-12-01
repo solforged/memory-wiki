@@ -51,7 +51,7 @@ const LOCAL_PROVIDERS = ["llama.cpp", "lm-studio", "ollama", "local"];
 
 /** Defaults for unattended off-hours wiki dreaming. */
 export const DEFAULT_DREAM = {
-  model: "openai/gpt-6.1-terra",
+  model: "openai-codex/gpt-6.1-terra",
   thinking: "medium",
   window: "02:00-06:00",
   slots: ["03:15", "05:00"],

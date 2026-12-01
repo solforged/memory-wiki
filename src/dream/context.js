@@ -249,7 +249,7 @@ Rules:
    - type: Concept | Entity | Project | Investigation.
    - description: ONE concise sentence (what lookup and recall show).
    - Link concepts with relative Markdown links like [Tern](../entities/tern.md), NEVER [[wikilinks]]. Only link to IDs in the manifest or created in this plan.
-   - Cite provenance in sources (e.g. "session:pi/<id>" or repo path).
+   - Cite provenance in sources (e.g. "session:omp/<id>", "session:claude/<id>", or repo path).
    - Updating body replaces it completely; preserve accurate existing bullets.
 3. Stability:
    - Updating a "stable" entry demotes it to "draft". Only touch "stable" entries for genuine factual drift or contradictions, not cosmetic tweaks.

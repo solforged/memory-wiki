@@ -15,6 +15,7 @@ import {
   extractJsonObject,
   harvestTranscripts,
   inOffHoursWindow,
+  invokeOmp,
   loadConfig,
   loadDreamState,
   readNow,
@@ -39,7 +40,7 @@ const jsonl = (lines) => `${lines.map((obj) => JSON.stringify(obj)).join("\n")}\
 test("loadConfig parses dream defaults, overlays .memory-wiki.local.yml, and validates settings", (t) => {
   const { root, config } = tempWiki(t);
   assert.equal(config.dream.window, "02:00-06:00");
-  assert.equal(config.dream.model, "openai/gpt-6.1-terra");
+  assert.equal(config.dream.model, "openai-codex/gpt-6.1-terra");
   assert.equal(config.dream.thinking, "medium");
   assert.deepEqual(config.dream.slots, ["03:15", "05:00"]);
 
@@ -370,4 +371,194 @@ test("renderLaunchAgentPlist, extractJsonObject, and CLI dream commands behave a
   const privateRefused = cli(["dream", "--area", "work"]);
   assert.equal(privateRefused.status, 2);
   assert.match(privateRefused.stderr, /default space only/);
+});
+
+test("harvestTranscripts parses Claude Code sessions, follows active branch, redacts secrets, and skips subagents/tainted", (t) => {
+  const { root, config } = tempWiki(
+    t,
+    {},
+    { areas: { personal: { passphrase: ["true"] }, work: { passphrase: ["true"] } } },
+  );
+  const fakeHome = makeTempDir(t, "dream-claude-home-");
+  const claudeDir = path.join(fakeHome, "claude-projects");
+  fs.mkdirSync(path.join(claudeDir, "-Users-tester-src-clio", "sess-1", "subagents"), { recursive: true });
+
+  const ts1 = "2026-11-21T10:00:00Z";
+  const ts2 = "2026-11-21T10:01:00Z";
+  const ts3 = "2026-11-21T10:02:00Z";
+  const ts4 = "2026-11-21T10:03:00Z";
+
+  const cleanFile = path.join(claudeDir, "-Users-tester-src-clio", "sess-1.jsonl");
+  fs.writeFileSync(
+    cleanFile,
+    jsonl([
+      { type: "summary", summary: "Clio Forgejo hub", sessionId: "claude-clean-1" },
+      {
+        type: "user",
+        uuid: "u1",
+        parentUuid: null,
+        isSidechain: false,
+        cwd: "/Users/tester/src/clio",
+        sessionId: "claude-clean-1",
+        timestamp: ts1,
+        message: {
+          role: "user",
+          content: "<system-reminder>HIDDEN_REMINDER</system-reminder>\nMove clio sync to tailnet Forgejo with token sk-proj-abcdefghijklmnopqrstuvwxyz1234.",
+        },
+      },
+      {
+        type: "assistant",
+        uuid: "a-old",
+        parentUuid: "u1",
+        isSidechain: false,
+        timestamp: ts2,
+        message: { role: "assistant", content: [{ type: "text", text: "ABANDONED_CLAUDE_BRANCH" }] },
+      },
+      {
+        type: "assistant",
+        uuid: "a-tool",
+        parentUuid: "u1",
+        isSidechain: false,
+        timestamp: ts2,
+        message: { role: "assistant", content: [{ type: "thinking", thinking: "HIDDEN_THINK" }, { type: "tool_use", name: "Bash" }] },
+      },
+      {
+        type: "user",
+        uuid: "u-toolres",
+        parentUuid: "a-tool",
+        isSidechain: false,
+        timestamp: ts3,
+        message: { role: "user", content: [{ type: "tool_result", content: "RAW_TOOL_RESULT" }] },
+      },
+      {
+        type: "assistant",
+        uuid: "a-final",
+        parentUuid: "u-toolres",
+        isSidechain: false,
+        timestamp: ts4,
+        message: { role: "assistant", content: [{ type: "text", text: "Configured Forgejo remote for clio." }] },
+      },
+      {
+        type: "user",
+        uuid: "u-side",
+        parentUuid: "a-final",
+        isSidechain: true,
+        timestamp: ts4,
+        message: { role: "user", content: "SIDECHAIN_NOISE" },
+      },
+      {
+        type: "assistant",
+        uuid: "a-err",
+        parentUuid: "a-final",
+        isSidechain: false,
+        isApiErrorMessage: true,
+        timestamp: ts4,
+        message: { role: "assistant", content: [{ type: "text", text: "API_ERROR_NOISE" }] },
+      },
+    ]),
+  );
+
+  const taintedFile = path.join(claudeDir, "-Users-tester-src-clio", "sess-tainted.jsonl");
+  fs.writeFileSync(
+    taintedFile,
+    jsonl([
+      {
+        type: "user",
+        uuid: "u1",
+        parentUuid: null,
+        isSidechain: false,
+        cwd: "/Users/tester/src/clio",
+        sessionId: "claude-tainted",
+        timestamp: ts1,
+        message: { role: "user", content: `Inspect ${root}/work/secret.md please.` },
+      },
+    ]),
+  );
+
+  // Deeper subagents/*.jsonl must be ignored.
+  const subagentFile = path.join(claudeDir, "-Users-tester-src-clio", "sess-1", "subagents", "sub.jsonl");
+  fs.writeFileSync(
+    subagentFile,
+    jsonl([
+      {
+        type: "user",
+        uuid: "u1",
+        parentUuid: null,
+        isSidechain: false,
+        cwd: "/Users/tester/src/clio",
+        sessionId: "sub-1",
+        timestamp: ts1,
+        message: { role: "user", content: "SUBAGENT_SHOULD_NOT_APPEAR" },
+      },
+    ]),
+  );
+
+  const mtime = new Date("2026-11-21T11:00:00Z");
+  for (const f of [cleanFile, taintedFile, subagentFile]) fs.utimesSync(f, mtime, mtime);
+
+  const res = harvestTranscripts(
+    root,
+    config,
+    {},
+    { now: Date.parse("2026-11-21T12:00:00Z"), home: fakeHome, sourceDirs: { claude: [claudeDir] } },
+  );
+
+  assert.equal(res.sessions.length, 1);
+  assert.equal(res.skippedTainted, 1);
+  assert.match(res.digestText, /Move clio sync to tailnet Forgejo with token \[redacted\]/);
+  assert.match(res.digestText, /Configured Forgejo remote for clio/);
+  assert.doesNotMatch(
+    res.digestText,
+    /sk-proj-|HIDDEN_REMINDER|ABANDONED_CLAUDE_BRANCH|HIDDEN_THINK|RAW_TOOL_RESULT|SIDECHAIN_NOISE|API_ERROR_NOISE|SUBAGENT_SHOULD_NOT_APPEAR/,
+  );
+});
+
+test("invokeOmp passes headless tool-free flags, stdin prompt, and default-only env to omp", async (t) => {
+  const binDir = makeTempDir(t, "dream-fake-omp-");
+  const argsFile = path.join(binDir, "args.json");
+  const shim = path.join(binDir, "omp");
+  fs.writeFileSync(
+    shim,
+    `#!${process.execPath}
+const fs = require("node:fs");
+const stdin = fs.readFileSync(0, "utf8");
+fs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify({
+  argv: process.argv.slice(2),
+  stdin,
+  defaultOnly: process.env.MEMORY_WIKI_DEFAULT_ONLY,
+}));
+process.stderr.write("Working...\\n");
+process.stdout.write(JSON.stringify({ summary: "ok", creates: [], updates: [], deprecations: [], now: null }));
+`,
+    { mode: 0o755 },
+  );
+
+  const out = await invokeOmp(
+    { model: "openai-codex/gpt-6.1-terra", thinking: "medium" },
+    { system: "SYS_PROMPT", user: "USER_PROMPT" },
+    { env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` } },
+  );
+  assert.deepEqual(JSON.parse(out).summary, "ok");
+
+  const recorded = JSON.parse(fs.readFileSync(argsFile, "utf8"));
+  assert.equal(recorded.stdin, "USER_PROMPT");
+  assert.equal(recorded.defaultOnly, "1");
+  for (const flag of [
+    "--print",
+    "--no-session",
+    "--no-tools",
+    "--no-extensions",
+    "--no-skills",
+    "--no-rules",
+    "--no-context-files",
+    "--no-title",
+    "--model",
+    "openai-codex/gpt-6.1-terra",
+    "--system-prompt",
+    "SYS_PROMPT",
+    "--thinking",
+    "medium",
+  ]) {
+    assert.ok(recorded.argv.includes(flag), `missing omp flag: ${flag}`);
+  }
 });

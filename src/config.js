@@ -55,6 +55,7 @@ export const DREAM_ROLES = new Set(["standalone", "primary", "leaf"]);
 /** Defaults for unattended off-hours wiki dreaming. */
 export const DEFAULT_DREAM = {
   role: "standalone",
+  primary: null,
   remote: "origin",
   model: "openai-codex/gpt-6.1-terra",
   thinking: "medium",
@@ -69,7 +70,7 @@ export const DEFAULT_DREAM = {
 
 /**
  * @typedef {{ remote: string | null, username: string | string[] | null, password: string[] | null, host: string | null }} SyncConfig
- * @typedef {{ role: "standalone" | "primary" | "leaf", remote: string, model: string, thinking: string | null, window: string, slots: string[], excludePaths: string[], repoRoots: string[], maxWrites: number, maxInputChars: number, minTurns: number }} DreamConfig
+ * @typedef {{ role: "standalone" | "primary" | "leaf", primary: string | null, remote: string, model: string, thinking: string | null, window: string, slots: string[], excludePaths: string[], repoRoots: string[], maxWrites: number, maxInputChars: number, minTurns: number }} DreamConfig
  * @typedef {{ image: string, size: string, passphrase: string[], ageRecipients: string[], ageIdentity: string[] | null, sync: SyncConfig }} Area
  * @typedef {{ human: string, areas: Record<string, Area>, localProviders: string[], nowLimit: number, sync: SyncConfig, dream: DreamConfig }} Config
  */
@@ -223,7 +224,7 @@ function parseSync(raw, label, inherited = null) {
   return { remote, username, password, host };
 }
 
-function parseDream(raw, label) {
+function parseDream(raw, label, host) {
   const out = {
     ...DEFAULT_DREAM,
     slots: [...DEFAULT_DREAM.slots],
@@ -232,12 +233,20 @@ function parseDream(raw, label) {
   };
   if (raw === undefined || raw === null) return out;
   if (!isMapping(raw)) throw new Error(`${label} must be a mapping`);
+  let explicitRole = null;
   if (raw.role !== undefined && raw.role !== null) {
     if (typeof raw.role !== "string" || !DREAM_ROLES.has(raw.role.trim())) {
       throw new Error(`${label}.role must be "standalone", "primary", or "leaf"`);
     }
-    out.role = raw.role.trim();
+    explicitRole = raw.role.trim();
   }
+  if (raw.primary !== undefined && raw.primary !== null) {
+    if (typeof raw.primary !== "string" || !HOST_NAME.test(raw.primary.trim())) {
+      throw new Error(`${label}.primary must match letters, digits, ".", "_" or "-"`);
+    }
+    out.primary = raw.primary.trim().toLowerCase();
+  }
+  out.role = explicitRole ?? (out.primary ? (host === out.primary ? "primary" : "leaf") : "standalone");
   if (raw.remote !== undefined && raw.remote !== null) {
     if (typeof raw.remote !== "string" || !raw.remote.trim()) {
       throw new Error(`${label}.remote must be a non-empty Git remote name`);
@@ -289,7 +298,7 @@ function parseDream(raw, label) {
  * A root without any settings file has no private areas.
  * @returns {Config}
  */
-export function loadConfig(root) {
+export function loadConfig(root, env = process.env) {
   let base = null;
   let source = CONFIG_FILE;
   for (const candidate of [CONFIG_FILE, LEGACY_CONFIG_FILE]) {
@@ -316,7 +325,7 @@ export function loadConfig(root) {
     throw new Error(`${source}: now_limit must be an integer >= 100`);
   }
   const sync = parseSync(raw.sync, `${source}: sync`);
-  const dream = parseDream(raw.dream, `${source}: dream`);
+  const dream = parseDream(raw.dream, `${source}: dream`, sync.host ?? defaultHost(env));
 
   /** @type {Record<string, Area>} */
   const areas = {};

@@ -66,6 +66,14 @@ test("loadConfig parses dream defaults, overlays .memory-wiki.local.yml, and val
   write(root, LOCAL_CONFIG_FILE, `dream:\n  role: invalid\n`);
   assert.throws(() => loadConfig(root), /dream\.role/);
 
+  write(root, LOCAL_CONFIG_FILE, `dream:\n  primary: Sigil\n`);
+  assert.equal(loadConfig(root, { MEMORY_WIKI_HOST: "sigil" }).dream.role, "primary");
+  assert.equal(loadConfig(root, { MEMORY_WIKI_HOST: "hyperion" }).dream.role, "leaf");
+  assert.equal(loadConfig(root, { MEMORY_WIKI_HOST: "aster" }).dream.primary, "sigil");
+
+  write(root, LOCAL_CONFIG_FILE, `dream:\n  primary: sigil\n  role: standalone\n`);
+  assert.equal(loadConfig(root, { MEMORY_WIKI_HOST: "hyperion" }).dream.role, "standalone");
+
   write(root, LOCAL_CONFIG_FILE, `dream:\n  window: "25:00-06:00"\n`);
   assert.throws(() => loadConfig(root), /dream\.window/);
 

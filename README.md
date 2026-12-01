@@ -184,16 +184,12 @@ wiki dream undo                 # git-revert the most recent dream batch
 wiki dream schedule install     # install macOS launchd agent (03:15 & 05:00 local, or hourly for leaf)
 ```
 
-For a multi-Mac fleet sharing a default-space Git hub (such as tailnet Forgejo), designate one always-on Mac as `primary` and the others as `leaf` in each host's `.memory-wiki.local.yml`:
+For a multi-Mac fleet sharing a default-space Git hub (such as tailnet Forgejo), designate one always-on Mac as the primary dreamer in the shared `.memory-wiki.yml` (so that host runs as `primary` and every other Mac automatically runs as `leaf`), or override `dream.role` per host in `.memory-wiki.local.yml`:
 
 ```yaml
-# On leaf Macs (e.g. hyperion, aster): 0-token hourly harvest pushed to refs/dream/hosts/<host>
+# In .memory-wiki.yml (shared across all Macs):
 dream:
-  role: leaf
-
-# On the primary dreamer (e.g. sigil): pulls main + all leaf digests, dreams once, pushes main
-dream:
-  role: primary
+  primary: sigil
 ```
 
 Leaf hosts push a single rolling orphan commit containing a scrubbed `digest.json` to `refs/dream/hosts/<host>` without touching `HEAD`, `main`, or Obsidian clients; the primary dreamer tracks per-host turn timestamps so each Mac's sessions are consolidated once. Override defaults per host in `.memory-wiki.local.yml` (`dream.role`, `dream.remote`, `dream.model`, `dream.thinking`, `dream.window`, `dream.slots`, `dream.exclude_paths`, `dream.repo_roots`, `dream.max_writes`; host name comes from `sync.host` or hostname).

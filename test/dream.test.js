@@ -393,6 +393,14 @@ test("renderLaunchAgentPlist, extractJsonObject, and CLI dream commands behave a
   fs.accessSync(path.join(path.dirname(BIN), "..", "libexec", "io.sowilo.memory-wiki.dream"), fs.constants.X_OK);
   assert.match(xml, /<key>MEMORY_WIKI_DEFAULT_ONLY<\/key>\s*<string>1<\/string>/);
   assert.deepEqual(extractJsonObject('```json\n{"summary":"ok"}\n```'), { summary: "ok" });
+  assert.deepEqual(
+    extractJsonObject('{"summary":"ok","body":"```sh\\necho hi\\n```"}'),
+    { summary: "ok", body: "```sh\necho hi\n```" },
+  );
+  assert.deepEqual(
+    extractJsonObject('```json\n{"summary":"ok","body":"```sh\\necho hi\\n```"}\n```'),
+    { summary: "ok", body: "```sh\necho hi\n```" },
+  );
 
   const { root } = tempWiki(t, {}, { git: true, areas: { work: { passphrase: ["true"] } } });
   const cacheHome = makeTempDir(t, "dream-cli-cache-");

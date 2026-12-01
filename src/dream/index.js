@@ -144,16 +144,23 @@ export function invokeOmp({ model, thinking }, { system, user }, { env = process
 export function extractJsonObject(raw) {
   const text = String(raw ?? "").trim();
   if (!text) throw new Error("dream model returned empty output");
-  const fenced = /```(?:json)?\s*\n?([\s\S]*?)```/i.exec(text);
-  const candidate = fenced ? fenced[1].trim() : text;
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    const start = candidate.indexOf("{");
-    const end = candidate.lastIndexOf("}");
-    if (start !== -1 && end > start) return JSON.parse(candidate.slice(start, end + 1));
-    throw new Error(`dream model did not return valid JSON: ${text.slice(0, 200)}`);
+  const candidates = [text];
+  const outerFence = /^```(?:json)?\s*\n([\s\S]*)\n```\s*$/i.exec(text);
+  if (outerFence) candidates.push(outerFence[1].trim());
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start !== -1 && end > start) candidates.push(text.slice(start, end + 1));
+  const anyFence = /```(?:json)?\s*\n?([\s\S]*?)```/i.exec(text);
+  if (anyFence) candidates.push(anyFence[1].trim());
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch {
+      // try next extraction strategy
+    }
   }
+  throw new Error(`dream model did not return valid JSON: ${text.slice(0, 200)}`);
 }
 
 const cleanList = (v) =>

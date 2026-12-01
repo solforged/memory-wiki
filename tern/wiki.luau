@@ -28,19 +28,36 @@ export type RunOptions = {
 	env: { [string]: string }?,
 }
 
--- Folders of default-space entries; a private area can't take these names.
-local TYPE_DIRS = { concepts = true, entities = true, projects = true, investigations = true }
+-- Root-level pages that are never concepts.
+local RESERVED_PAGES = {
+	index = true,
+	log = true,
+	now = true,
+	README = true,
+	AGENTS = true,
+	SKILL = true,
+	LICENSE = true,
+	CONTRIBUTING = true,
+	CODE_OF_CONDUCT = true,
+}
 
 -- The ID of the default-space entry at absolute `path` in the wiki at `root`,
--- else nil (private areas, index.md, other files).
-function M.entryId(root: string, path: string): string?
+-- else nil (private areas, dotfiles, index/log/now, or non-concept pages).
+function M.entryId(root: string, path: string, privateAreas: { [string]: boolean }?): string?
 	local prefix = root:gsub("/+$", "") .. "/"
 	if path:sub(1, #prefix) ~= prefix then
 		return nil
 	end
-	local id = path:sub(#prefix + 1):match("^(.+)%.md$")
-	local dir = id and id:match("^([^/]+)/")
-	if not id or not dir or not TYPE_DIRS[dir] or id:match("/index$") then
+	local rel = path:sub(#prefix + 1)
+	if rel:sub(1, 1) == "." or rel:find("/%.") then
+		return nil
+	end
+	local id = rel:match("^(.+)%.md$")
+	if not id or RESERVED_PAGES[id] or id:match("/index$") or id:match("/log$") then
+		return nil
+	end
+	local dir = id:match("^([^/]+)/")
+	if dir and privateAreas and privateAreas[dir] then
 		return nil
 	end
 	return id

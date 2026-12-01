@@ -31,10 +31,10 @@ local function openBlock(cx: WindowCx, kind: string, args: { string }?)
 end
 
 local wikiRoot = ""
+local privateAreas: { [string]: boolean } = {}
 local unlockedNames = ""
 local drafts = 0
 local refreshSerial = 0
-
 local function refreshStatus()
 	refreshSerial += 1
 	local serial = refreshSerial
@@ -45,12 +45,15 @@ local function refreshStatus()
 		end
 		local status = value :: Status
 		wikiRoot = status.root
+		local areas: { [string]: boolean } = {}
 		local names: { string } = {}
 		for _, area in status.areas do
+			areas[area.name] = true
 			if area.mounted then
 				table.insert(names, area.name)
 			end
 		end
+		privateAreas = areas
 		table.sort(names)
 		local nextNames = table.concat(names, ", ")
 		if unlockedNames ~= nextNames or drafts ~= status.drafts then
@@ -215,7 +218,7 @@ tern.route.open(function(req, _cx)
 	if req.origin ~= "link" or req.line or req.how == "replace" or wikiRoot == "" then
 		return nil
 	end
-	local id = wiki.entryId(wikiRoot, req.path)
+	local id = wiki.entryId(wikiRoot, req.path, privateAreas)
 	return if id then { block = wiki.ENTRY_BLOCK, args = { id } } else nil
 end)
 

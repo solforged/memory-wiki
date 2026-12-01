@@ -250,7 +250,9 @@ test("renderSyncLaunchAgentPlist, init .gitignore, and CLI sync commands behave 
     pathEnv: "/usr/local/bin:/usr/bin:/bin",
     wikiHome: null,
   });
-  assert.match(xml, /<string>local\.memory-wiki\.sync<\/string>/);
+  assert.match(xml, /<string>io\.sowilo\.memory-wiki\.sync<\/string>/);
+  assert.match(xml, /<array>\s*<string>\/Users\/ada\/src\/memory-wiki\/libexec\/io\.sowilo\.memory-wiki\.sync<\/string>\s*<string>\/Users\/ada\/\.local\/share\/mise\/shims\/node<\/string>/);
+  fs.accessSync(path.join(path.dirname(BIN), "..", "libexec", "io.sowilo.memory-wiki.sync"), fs.constants.X_OK);
   assert.match(xml, /<key>WatchPaths<\/key>[\s\S]*\.git\/refs\/heads/);
   assert.match(xml, /<key>StartInterval<\/key>\s*<integer>600<\/integer>/);
   assert.match(xml, /<key>ThrottleInterval<\/key>\s*<integer>15<\/integer>/);

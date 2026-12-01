@@ -349,8 +349,9 @@ test("renderLaunchAgentPlist, extractJsonObject, and CLI dream commands behave a
     pathEnv: "/usr/local/bin:/usr/bin:/bin",
     wikiHome: null,
   });
-  assert.match(xml, /<string>local\.memory-wiki\.dream<\/string>/);
-  assert.match(xml, /<string>\/usr\/bin\/caffeinate<\/string>/);
+  assert.match(xml, /<string>io\.sowilo\.memory-wiki\.dream<\/string>/);
+  assert.match(xml, /<array>\s*<string>\/Users\/ada\/src\/memory-wiki\/libexec\/io\.sowilo\.memory-wiki\.dream<\/string>\s*<string>\/Users\/ada\/\.local\/share\/mise\/shims\/node<\/string>/);
+  fs.accessSync(path.join(path.dirname(BIN), "..", "libexec", "io.sowilo.memory-wiki.dream"), fs.constants.X_OK);
   assert.match(xml, /<key>MEMORY_WIKI_DEFAULT_ONLY<\/key>\s*<string>1<\/string>/);
   assert.deepEqual(extractJsonObject('```json\n{"summary":"ok"}\n```'), { summary: "ok" });
 

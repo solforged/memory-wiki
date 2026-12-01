@@ -1,0 +1,5 @@
+#!/bin/sh
+# launchd runs `wiki sync` through this file, named after its job label, so
+# Login Items lists the job as io.sowilo.memory-wiki.sync. Arguments: node,
+# wiki.js, and the sync command.
+exec "$@"

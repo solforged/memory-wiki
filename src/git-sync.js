@@ -10,7 +10,9 @@ import { forget } from "./bundle.js";
 import { gitIn } from "./git.js";
 import { renderIndexes, withWriteLock } from "./write.js";
 
-export const SYNC_LAUNCH_AGENT_LABEL = "local.memory-wiki.sync";
+export const SYNC_LAUNCH_AGENT_LABEL = "io.sowilo.memory-wiki.sync";
+// The label before the io.sowilo rename; install and uninstall remove it.
+const LEGACY_SYNC_LAUNCH_AGENT_LABEL = "local.memory-wiki.sync";
 export const DEFAULT_SYNC_INTERVAL = 600;
 export const DEFAULT_SYNC_THROTTLE = 15;
 
@@ -526,7 +528,9 @@ export function renderSyncLaunchAgentPlist({
   pathEnv,
   wikiHome = null,
 }) {
-  const args = [nodeBin, wikiBin, "sync", ...(remote !== "origin" ? ["--remote", remote] : [])];
+  // launchd runs the job through libexec/<label>, so Login Items lists it by its label rather than as node.
+  const wrapper = path.resolve(path.dirname(wikiBin), "..", "libexec", SYNC_LAUNCH_AGENT_LABEL);
+  const args = [wrapper, nodeBin, wikiBin, "sync", ...(remote !== "origin" ? ["--remote", remote] : [])];
   const watchPaths = [path.join(root, ".git", "refs", "heads"), path.join(root, ".git", "packed-refs")];
   const envXml = [
     ["PATH", pathEnv],
@@ -619,15 +623,22 @@ export function installSyncLaunchAgent({
   );
 
   const domain = `gui/${process.getuid()}`;
+  removeLegacySyncLaunchAgent(domain, home);
   spawnSync("launchctl", ["bootout", `${domain}/${SYNC_LAUNCH_AGENT_LABEL}`], { encoding: "utf8" });
   const res = spawnSync("launchctl", ["bootstrap", domain, plistPath], { encoding: "utf8" });
   if (res.status !== 0) throw new Error(`launchctl bootstrap failed: ${(res.stderr || res.stdout).trim()}`);
   return { label: SYNC_LAUNCH_AGENT_LABEL, plistPath, logPath, interval, throttle, remote };
 }
 
+function removeLegacySyncLaunchAgent(domain, home) {
+  spawnSync("launchctl", ["bootout", `${domain}/${LEGACY_SYNC_LAUNCH_AGENT_LABEL}`], { encoding: "utf8" });
+  fs.rmSync(path.join(home, "Library", "LaunchAgents", `${LEGACY_SYNC_LAUNCH_AGENT_LABEL}.plist`), { force: true });
+}
+
 export function uninstallSyncLaunchAgent({ home = os.homedir() } = {}) {
   if (process.platform !== "darwin") throw new Error("launchd scheduling is macOS-only");
   const plistPath = syncLaunchAgentPath(home);
+  removeLegacySyncLaunchAgent(`gui/${process.getuid()}`, home);
   spawnSync("launchctl", ["bootout", `gui/${process.getuid()}/${SYNC_LAUNCH_AGENT_LABEL}`], { encoding: "utf8" });
   const removed = fs.existsSync(plistPath);
   if (removed) fs.rmSync(plistPath, { force: true });

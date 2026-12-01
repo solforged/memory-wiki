@@ -1,0 +1,5 @@
+#!/bin/sh
+# launchd runs `wiki dream` through this file, named after its job label, so
+# Login Items lists the job as io.sowilo.memory-wiki.dream. Arguments: node,
+# wiki.js, and the dream command. caffeinate keeps the Mac awake until it ends.
+exec /usr/bin/caffeinate -i "$@"

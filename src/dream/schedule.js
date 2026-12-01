@@ -4,7 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const LAUNCH_AGENT_LABEL = "local.memory-wiki.dream";
+export const LAUNCH_AGENT_LABEL = "io.sowilo.memory-wiki.dream";
+// The label before the io.sowilo rename; install and uninstall remove it.
+const LEGACY_LAUNCH_AGENT_LABEL = "local.memory-wiki.dream";
 
 const toMinutes = (hhmm) => {
   const [h, m] = hhmm.split(":").map(Number);
@@ -36,8 +38,10 @@ const xmlEscape = (s) =>
 export const launchAgentPath = (home = os.homedir()) =>
   path.join(home, "Library", "LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`);
 
+// launchd runs the job through libexec/<label>, which keeps the Mac awake, so
+// Login Items lists it by its label rather than as caffeinate.
 export function renderLaunchAgentPlist({ nodeBin, wikiBin, slots, logPath, pathEnv, wikiHome }) {
-  const args = ["/usr/bin/caffeinate", "-i", nodeBin, wikiBin, "dream"];
+  const args = [path.resolve(path.dirname(wikiBin), "..", "libexec", LAUNCH_AGENT_LABEL), nodeBin, wikiBin, "dream"];
   const intervals = slots
     .map((slot) => {
       const [h, m] = slot.split(":").map(Number);
@@ -119,15 +123,22 @@ export function installLaunchAgent({ nodeBin, wikiBin, slots, cacheDir, wikiHome
   fs.writeFileSync(plistPath, renderLaunchAgentPlist({ nodeBin: resolvedNode, wikiBin, slots, logPath, pathEnv, wikiHome }));
 
   const domain = `gui/${process.getuid()}`;
+  removeLegacyLaunchAgent(domain, home);
   spawnSync("launchctl", ["bootout", `${domain}/${LAUNCH_AGENT_LABEL}`], { encoding: "utf8" });
   const res = spawnSync("launchctl", ["bootstrap", domain, plistPath], { encoding: "utf8" });
   if (res.status !== 0) throw new Error(`launchctl bootstrap failed: ${(res.stderr || res.stdout).trim()}`);
   return { label: LAUNCH_AGENT_LABEL, plistPath, logPath, slots };
 }
 
+function removeLegacyLaunchAgent(domain, home) {
+  spawnSync("launchctl", ["bootout", `${domain}/${LEGACY_LAUNCH_AGENT_LABEL}`], { encoding: "utf8" });
+  fs.rmSync(path.join(home, "Library", "LaunchAgents", `${LEGACY_LAUNCH_AGENT_LABEL}.plist`), { force: true });
+}
+
 export function uninstallLaunchAgent({ home = os.homedir() } = {}) {
   if (process.platform !== "darwin") throw new Error("launchd scheduling is macOS-only");
   const plistPath = launchAgentPath(home);
+  removeLegacyLaunchAgent(`gui/${process.getuid()}`, home);
   spawnSync("launchctl", ["bootout", `gui/${process.getuid()}/${LAUNCH_AGENT_LABEL}`], { encoding: "utf8" });
   const removed = fs.existsSync(plistPath);
   if (removed) fs.rmSync(plistPath, { force: true });

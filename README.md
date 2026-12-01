@@ -89,6 +89,7 @@ wiki sync schedule uninstall
 
 - `wiki sync` shares `.wiki-write.lock` with `wiki capture` and `wiki dream`, skips cleanly when the working tree has uncommitted changes, and aborts cleanly (never leaving conflict markers) if a concept file has a real merge conflict.
 - Background `launchd` runs set `MEMORY_WIKI_DEFAULT_ONLY=1` and `GIT_TERMINAL_PROMPT=0`; use HTTPS with a scoped token in macOS Keychain (or an unattended SSH key) so pushes never block on interactive prompts.
+- The schedules install LaunchAgents labeled `io.sowilo.memory-wiki.sync` and `io.sowilo.memory-wiki.dream`. Each runs through a script of the same name in `libexec/`, so **Login Items** lists the jobs by those names. Running `schedule install` again replaces an agent from before the rename, labeled `local.memory-wiki.*`.
 - **Obsidian vault config:** Track `.obsidian/app.json` with `useMarkdownLinks: true`, `newLinkFormat: "relative"`, `propertiesInDocument: "hidden"`, and `userIgnoreFilters` for `personal/`, `work/`, and `AGENTS.md`. Gitignore `.obsidian/workspace*.json`, `.obsidian/cache`, `.obsidian/plugins/`, and `.trash/`.
 - **Obsidian on iOS:** Clone the Forgejo repo in Working Copy (as an External Repository opened by Obsidian) or GitSync, paired with silent iOS Shortcuts automations on Obsidian open (Pull) and close (Commit & Push). Macs regenerate `index.md` automatically on the next `wiki sync`.
 

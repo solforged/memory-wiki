@@ -138,10 +138,11 @@ function explainedInNow(nowText, title) {
 /**
  * Current concepts whose title or alias appears in `text` as whole words, the
  * longest name winning where names overlap. Names shorter than three characters
- * ("CI") and all-uppercase acronyms ("PRR", "MAP", "SET") match only when the
- * text carries them verbatim, capitals included; 1-2 character all-lowercase
- * names never auto-recall. Stable and draft concepts are recalled, drafts
- * marked as such; deprecated ones are not.
+ * ("CI"), all-uppercase acronyms ("PRR", "MAP", "SET"), and capitalized
+ * single-word glossary terms match only when the text carries them verbatim,
+ * capitals included; 1-2 character all-lowercase names never auto-recall.
+ * Stable and draft concepts are recalled, drafts marked as such; deprecated
+ * ones are not.
  *
  * @param {number | { limit?: number, nowText?: string }} [options]
  */
@@ -161,8 +162,12 @@ export function recall(files, text, options = 8) {
   };
   for (const file of files) {
     if (!file.status.current && file.status.status !== "draft") continue;
-    addNames(file);
-    for (const term of glossaryEntries(file)) addNames(term);
+    const terms = glossaryEntries(file);
+    if (terms.length > 0) {
+      for (const term of terms) addNames(term);
+    } else {
+      addNames(file);
+    }
   }
   const words = normalizeKey(text).split(" ");
   const hits = new Map();
@@ -171,7 +176,10 @@ export function recall(files, text, options = 8) {
     for (let count = Math.min(longest, words.length - at); count >= 1; count--) {
       const key = words.slice(at, at + count).join(" ");
       const named = (table.get(key) ?? []).filter((entry) => {
-        const needsCase = key.length < 3 || !/\p{Ll}/u.test(entry.name);
+        const needsCase =
+          key.length < 3 ||
+          !/\p{Ll}/u.test(entry.name) ||
+          (entry.glossary && !key.includes(" ") && /^\p{Lu}/u.test(entry.name.trim()));
         return !needsCase || verbatim(text, entry.name);
       });
       if (named.length === 0) continue;

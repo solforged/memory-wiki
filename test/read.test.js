@@ -260,8 +260,13 @@ test("lookup and recall index bullet definitions from type: Glossary files and l
     formatRecall(hits.map((file) => describe(file))),
     /Cobalt \(Glossary, unverified\): Release train for desktop builds\. \[glossary#cobalt\]/,
   );
-  // All-caps glossary acronym still requires verbatim uppercase match.
-  assert.deepEqual(recall(files, "run prr stats"), []);
+  // All-caps and capitalized single-word glossary entries require verbatim case match;
+  // multi-word phrases remain case-insensitive, and the glossary container does not self-recall.
+  assert.deepEqual(recall(files, "run prr stats on cobalt and check the glossary"), []);
+  assert.deepEqual(
+    recall(files, "Check production readiness on Cobalt").map((file) => file.id),
+    ["glossary#prr", "glossary#cobalt"],
+  );
 });
 
 test("search uses word boundaries for short terms, supports multiple tags, and demotes deprecated", (t) => {

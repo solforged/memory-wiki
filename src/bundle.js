@@ -219,7 +219,7 @@ export function findConcept(files, root, ref) {
   if (path.isAbsolute(ref) && (ref === root || ref.startsWith(root + path.sep))) {
     rel = path.relative(root, ref).split(path.sep).join("/");
   }
-  rel = rel.replace(/^\/+/, "").replace(/\.md$/, "");
+  rel = rel.replace(/#.*$/, "").replace(/^\/+/, "").replace(/\.md$/, "");
   return files.find((file) => file.kind === "concept" && file.id === rel);
 }
 

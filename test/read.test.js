@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   concepts,
   describe,
+  findConcept,
   formatRecall,
   formatSummary,
   lint,
@@ -209,6 +210,58 @@ test("recall returns stable and draft concepts, respects acronym case, and skips
     "already explained in now.md",
   );
   assert.deepEqual(ids("bundles and sparsebundles"), [], "names match whole words");
+});
+
+test("lookup and recall index bullet definitions from type: Glossary files and let dedicated concepts win", (t) => {
+  const { root, config } = tempWiki(t, {
+    ...GLOSSARY,
+    "glossary.md": concept(
+      "type: Glossary\ntitle: Glossary\ndescription: Short definitions.",
+      [
+        "# Glossary",
+        "",
+        "* **Cobalt** (CobaltA, `CobaltB`): Release train for desktop builds.",
+        "* **PRR** (Production readiness): Launch readiness review.",
+        "* **Sparse bundle** (sb): Short glossary duplicate that the concept page overrides.",
+        "",
+        "```markdown",
+        "* **Ignored**: Inside a code fence.",
+        "```",
+        "",
+      ].join("\n"),
+    ),
+  });
+  const files = concepts(root, config);
+
+  const cobalt = lookup(files, "cobalta");
+  assert.equal(cobalt.exact.length, 1);
+  assert.equal(cobalt.exact[0].id, "glossary#cobalt");
+  assert.equal(cobalt.exact[0].description, "Release train for desktop builds.");
+  assert.deepEqual(cobalt.exact[0].aliases, ["CobaltA", "CobaltB"]);
+  assert.equal(findConcept(files, root, cobalt.exact[0].id)?.id, "glossary");
+
+  // Dedicated concept beats a glossary bullet of the same name.
+  assert.deepEqual(
+    lookup(files, "sparse bundle").exact.map((file) => file.id),
+    ["concepts/sparse-bundle"],
+  );
+  // Alias unique to the glossary still resolves via the glossary bullet.
+  assert.deepEqual(
+    lookup(files, "sb").exact.map((file) => file.id),
+    ["glossary#sparse-bundle"],
+  );
+
+  const hits = recall(files, "Ship PRR on CobaltB with a sparse bundle and Ignored");
+  assert.deepEqual(
+    hits.map((file) => file.id),
+    ["glossary#prr", "glossary#cobalt", "concepts/sparse-bundle"],
+  );
+  assert.match(
+    formatRecall(hits.map((file) => describe(file))),
+    /Cobalt \(Glossary, unverified\): Release train for desktop builds\. \[glossary#cobalt\]/,
+  );
+  // All-caps glossary acronym still requires verbatim uppercase match.
+  assert.deepEqual(recall(files, "run prr stats"), []);
 });
 
 test("search uses word boundaries for short terms, supports multiple tags, and demotes deprecated", (t) => {

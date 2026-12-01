@@ -192,7 +192,7 @@ export function buildDreamContext(
   files.filter((f) => driftedIds.has(f.id)).forEach((f) => enqueue(f, "source-drift"));
   staleFiles.forEach((f) => enqueue(f, "stale"));
   files.filter((f) => lintRels.has(f.rel)).forEach((f) => enqueue(f, "lint"));
-  if (harvest.digestText) recall(files, harvest.digestText, { limit: 12 }).forEach((f) => enqueue(f, "mentioned"));
+  if (harvest.digestText) recall(files, harvest.digestText, { limit: 12 }).forEach((f) => enqueue(f.sourceFile ?? f, "mentioned"));
   if (orphanFiles.length > 0) {
     const offset = ((state.runs?.length ?? 0) * MAX_ORPHAN_PRELOADS) % orphanFiles.length;
     const rotated = [...orphanFiles.slice(offset), ...orphanFiles.slice(0, offset)];

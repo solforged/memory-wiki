@@ -91,6 +91,7 @@ export {
   formatNowContext,
   formatRecall,
   formatRecallMarkdown,
+  glossaryEntries,
   lookup,
   normalizeKey,
   recall,

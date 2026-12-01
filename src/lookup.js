@@ -34,9 +34,53 @@ function distance(a, b, max) {
   return previous[b.length];
 }
 
-/** Normalized names of a concept: title, aliases, and the file name. */
+/** Parses `* **Term** (alias, alias): definition` items from a `type: Glossary` file. */
+export function glossaryEntries(file) {
+  if (file.type.toLowerCase() !== "glossary" || !file.body) return [];
+  const entries = [];
+  const seenSlugs = new Map();
+  let inFence = false;
+  for (const line of file.body.split("\n")) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const match = /^\s*[-*]\s+\*\*(.+?)\*\*(?:\s*\(([^)]+)\))?\s*:\s*(.+?)\s*$/.exec(line);
+    if (!match) continue;
+    const title = match[1].trim();
+    if (!title) continue;
+    const aliases = match[2]
+      ? [
+          ...new Set(
+            match[2]
+              .split(",")
+              .map((item) => item.trim().replace(/^`(.*)`$/, "$1").trim())
+              .filter(Boolean),
+          ),
+        ]
+      : [];
+    const baseSlug = normalizeKey(title).replace(/\s+/g, "-") || "term";
+    const count = (seenSlugs.get(baseSlug) ?? 0) + 1;
+    seenSlugs.set(baseSlug, count);
+    const slug = count === 1 ? baseSlug : `${baseSlug}-${count}`;
+    entries.push({
+      ...file,
+      id: `${file.id}#${slug}`,
+      title,
+      aliases,
+      description: match[3].trim(),
+      sourceFile: file,
+    });
+  }
+  return entries;
+}
+
+/** Normalized names of a concept: title, aliases, and (for files) the file name. */
 export function keysOf(file) {
-  const names = [file.title, ...file.aliases, path.posix.basename(file.id)];
+  const names = file.sourceFile
+    ? [file.title, ...file.aliases]
+    : [file.title, ...file.aliases, path.posix.basename(file.id)];
   return [...new Set(names.map(normalizeKey).filter(Boolean))];
 }
 
@@ -51,7 +95,8 @@ export function lookup(files, term, limit = 5) {
   const exact = [];
   const near = [];
   const typos = Math.max(1, Math.floor(key.length / 5));
-  for (const file of files) {
+  const pool = [...files, ...files.flatMap(glossaryEntries)];
+  for (const file of pool) {
     let best = 0;
     for (const name of keysOf(file)) {
       if (name === key) best = 4;
@@ -62,8 +107,16 @@ export function lookup(files, term, limit = 5) {
     if (best === 4) exact.push(file);
     else if (best > 0) near.push({ file, best });
   }
-  if (exact.length > 0) return { exact, candidates: [] };
-  near.sort((a, b) => b.best - a.best || a.file.title.localeCompare(b.file.title));
+  if (exact.length > 0) {
+    const concrete = exact.filter((file) => !file.sourceFile);
+    return { exact: concrete.length > 0 ? concrete : exact, candidates: [] };
+  }
+  near.sort(
+    (a, b) =>
+      b.best - a.best ||
+      (a.file.sourceFile ? 1 : 0) - (b.file.sourceFile ? 1 : 0) ||
+      a.file.title.localeCompare(b.file.title),
+  );
   return { exact, candidates: near.slice(0, limit).map((entry) => entry.file) };
 }
 
@@ -97,15 +150,19 @@ export function recall(files, text, options = 8) {
   const nowText = typeof options === "number" ? "" : (options.nowText ?? "");
   const table = new Map();
   let longest = 1;
-  for (const file of files) {
-    if (!file.status.current && file.status.status !== "draft") continue;
-    for (const name of [file.title, ...file.aliases]) {
+  const addNames = (item) => {
+    for (const name of [item.title, ...item.aliases]) {
       const key = normalizeKey(name);
       if (!key) continue;
       if (!table.has(key)) table.set(key, []);
-      table.get(key).push({ file, name });
+      table.get(key).push({ file: item, name, glossary: Boolean(item.sourceFile) });
       longest = Math.max(longest, key.split(" ").length);
     }
+  };
+  for (const file of files) {
+    if (!file.status.current && file.status.status !== "draft") continue;
+    addNames(file);
+    for (const term of glossaryEntries(file)) addNames(term);
   }
   const words = normalizeKey(text).split(" ");
   const hits = new Map();
@@ -118,8 +175,10 @@ export function recall(files, text, options = 8) {
         return !needsCase || verbatim(text, entry.name);
       });
       if (named.length === 0) continue;
-      for (const entry of named) {
-        if (!explainedInNow(nowText, entry.file.title)) hits.set(entry.file.rel, entry.file);
+      const concrete = named.filter((entry) => !entry.glossary);
+      const winners = concrete.length > 0 ? concrete : named;
+      for (const entry of winners) {
+        if (!explainedInNow(nowText, entry.file.title)) hits.set(entry.file.id, entry.file);
       }
       taken = count;
       break;

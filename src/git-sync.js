@@ -349,7 +349,7 @@ export function syncDefault(
           } else {
             const merge = gitWrite(
               root,
-              ["merge", "--quiet", "--no-edit", "-m", `wiki: sync from ${remote}`, remoteRef],
+              ["merge", "--quiet", "--no-edit", "-m", `Merge wiki changes from ${remote}`, remoteRef],
               safeEnv,
             );
             if (merge.status === 0) {
@@ -379,7 +379,7 @@ export function syncDefault(
           if (add.status !== 0) {
             throw new Error(`git add after reindex failed: ${(add.stderr || add.stdout).trim()}`);
           }
-          const commit = gitWrite(root, ["commit", "--quiet", "-m", "wiki: index", "--", ...changed], safeEnv);
+          const commit = gitWrite(root, ["commit", "--quiet", "-m", "Rebuild the index", "--", ...changed], safeEnv);
           if (commit.status !== 0) {
             throw new Error(`git commit after reindex failed: ${(commit.stderr || commit.stdout).trim()}`);
           }

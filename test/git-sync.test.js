@@ -133,6 +133,8 @@ test("syncDefault bootstraps an empty remote, fast-forwards peers, and auto-rein
   assert.equal(pulled.pushed, true);
   assert.match(read(macA.root, "concepts/index.md"), /Updated from phone\./);
 
+  const reindexSubject = run("git", ["-C", macA.root, "log", "-1", "--format=%s"]).trim();
+  assert.equal(reindexSubject, "Rebuild the index");
   // Second Mac clones/pulls and sees the reindexed state cleanly.
   const macB = cloneWiki(t, remote);
   const statusB = gitSyncStatus(macB.root, { cacheDir: cacheB });
@@ -171,6 +173,8 @@ test("syncDefault auto-resolves divergent index.md and log.md conflicts across M
   assert.equal(merged.pulled, true);
   assert.equal(merged.mergeMode, "merge-auto");
   assert.equal(merged.pushed, true);
+  const mergeSubject = run("git", ["-C", macB.root, "log", "-1", "--format=%s"]).trim();
+  assert.equal(mergeSubject, "Merge wiki changes from origin");
 
   assert.match(read(macB.root, "index.md"), /2 documents/);
   assert.match(read(macB.root, "concepts/index.md"), /Alpha/);

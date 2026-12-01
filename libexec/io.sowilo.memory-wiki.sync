@@ -2,4 +2,13 @@
 # launchd runs `wiki sync` through this file, named after its job label, so
 # Login Items lists the job as io.sowilo.memory-wiki.sync. Arguments: node,
 # wiki.js, and the sync command.
+_env_dir="${XDG_CONFIG_HOME:-$HOME/.config}/env.d"
+if [ -d "$_env_dir" ]; then
+  for _env_file in "$_env_dir"/*.sh; do
+    [ -r "$_env_file" ] && . "$_env_file"
+  done
+fi
+unset _env_dir _env_file
+export MEMORY_WIKI_DEFAULT_ONLY=1
+export GIT_TERMINAL_PROMPT=0
 exec "$@"

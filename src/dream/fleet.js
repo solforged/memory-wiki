@@ -111,7 +111,7 @@ export function publishLeafDigest(
     ref,
     filename: DREAM_DIGEST_FILE,
     payload,
-    message: `wiki: dream digest (${host})`,
+    message: `Publish dream digest from ${host}`,
     env,
   });
   return { status: "published", pushed: true, commit: commitSha, ...base };
@@ -136,7 +136,7 @@ export function publishPrimaryDigest(root, { remote = "origin", host, run, env =
     ref: DREAM_PRIMARY_REF,
     filename: DREAM_PRIMARY_FILE,
     payload,
-    message: `wiki: dream summary (${payload.host})`,
+    message: `Publish dream summary from ${payload.host}`,
     env,
   });
   return { ref: DREAM_PRIMARY_REF, commit, payload };

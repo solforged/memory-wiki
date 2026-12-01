@@ -188,6 +188,7 @@ test("isSafeReadOnlyWikiCommand accepts only single read-only default-space call
   assert.equal(isSafeReadOnlyWikiCommand("wiki dream status"), true);
   assert.equal(isSafeReadOnlyWikiCommand("wiki dream schedule status"), true);
   assert.equal(isSafeReadOnlyWikiCommand("wiki dream --now"), false);
+  assert.equal(isSafeReadOnlyWikiCommand("wiki dream --role leaf"), false);
   assert.equal(isSafeReadOnlyWikiCommand("wiki dream undo"), false);
   assert.equal(isSafeReadOnlyWikiCommand("wiki dream status --area work"), false);
   assert.equal(isSafeReadOnlyWikiCommand("wiki sync status"), true);

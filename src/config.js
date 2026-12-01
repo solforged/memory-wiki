@@ -49,8 +49,13 @@ export function defaultHost(env = process.env) {
 /** Model providers that run on this machine, by their harness names. */
 const LOCAL_PROVIDERS = ["llama.cpp", "lm-studio", "ollama", "local"];
 
+/** Valid dream roles for single-host or fleet dreaming. */
+export const DREAM_ROLES = new Set(["standalone", "primary", "leaf"]);
+
 /** Defaults for unattended off-hours wiki dreaming. */
 export const DEFAULT_DREAM = {
+  role: "standalone",
+  remote: "origin",
   model: "openai-codex/gpt-6.1-terra",
   thinking: "medium",
   window: "02:00-06:00",
@@ -64,7 +69,7 @@ export const DEFAULT_DREAM = {
 
 /**
  * @typedef {{ remote: string | null, username: string | string[] | null, password: string[] | null, host: string | null }} SyncConfig
- * @typedef {{ model: string, thinking: string | null, window: string, slots: string[], excludePaths: string[], repoRoots: string[], maxWrites: number, maxInputChars: number, minTurns: number }} DreamConfig
+ * @typedef {{ role: "standalone" | "primary" | "leaf", remote: string, model: string, thinking: string | null, window: string, slots: string[], excludePaths: string[], repoRoots: string[], maxWrites: number, maxInputChars: number, minTurns: number }} DreamConfig
  * @typedef {{ image: string, size: string, passphrase: string[], ageRecipients: string[], ageIdentity: string[] | null, sync: SyncConfig }} Area
  * @typedef {{ human: string, areas: Record<string, Area>, localProviders: string[], nowLimit: number, sync: SyncConfig, dream: DreamConfig }} Config
  */
@@ -227,6 +232,18 @@ function parseDream(raw, label) {
   };
   if (raw === undefined || raw === null) return out;
   if (!isMapping(raw)) throw new Error(`${label} must be a mapping`);
+  if (raw.role !== undefined && raw.role !== null) {
+    if (typeof raw.role !== "string" || !DREAM_ROLES.has(raw.role.trim())) {
+      throw new Error(`${label}.role must be "standalone", "primary", or "leaf"`);
+    }
+    out.role = raw.role.trim();
+  }
+  if (raw.remote !== undefined && raw.remote !== null) {
+    if (typeof raw.remote !== "string" || !raw.remote.trim()) {
+      throw new Error(`${label}.remote must be a non-empty Git remote name`);
+    }
+    out.remote = raw.remote.trim();
+  }
   if (raw.model !== undefined && raw.model !== null) {
     if (typeof raw.model !== "string" || !raw.model.trim()) {
       throw new Error(`${label}.model must be a non-empty string`);

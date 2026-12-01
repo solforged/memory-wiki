@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   DREAM_MARKER,
+  DREAM_REF_PREFIX,
   LOCAL_CONFIG_FILE,
   buildDreamContext,
   capture,
@@ -15,12 +16,14 @@ import {
   extractJsonObject,
   harvestTranscripts,
   inOffHoursWindow,
+  init,
   invokeOmp,
   loadConfig,
   loadDreamState,
   readNow,
   renderLaunchAgentPlist,
   runDream,
+  syncDefault,
   undoDream,
   verify,
   writeNow,
@@ -39,6 +42,8 @@ const jsonl = (lines) => `${lines.map((obj) => JSON.stringify(obj)).join("\n")}\
 
 test("loadConfig parses dream defaults, overlays .memory-wiki.local.yml, and validates settings", (t) => {
   const { root, config } = tempWiki(t);
+  assert.equal(config.dream.role, "standalone");
+  assert.equal(config.dream.remote, "origin");
   assert.equal(config.dream.window, "02:00-06:00");
   assert.equal(config.dream.model, "openai-codex/gpt-6.1-terra");
   assert.equal(config.dream.thinking, "medium");
@@ -47,14 +52,19 @@ test("loadConfig parses dream defaults, overlays .memory-wiki.local.yml, and val
   write(
     root,
     LOCAL_CONFIG_FILE,
-    `dream:\n  window: "01:30-05:30"\n  max_writes: 4\n  model: openai/gpt-6.2-sol\n  thinking: high\n  exclude_paths: ["~/work"]\n`,
+    `dream:\n  role: leaf\n  remote: forgejo\n  window: "01:30-05:30"\n  max_writes: 4\n  model: openai-codex/gpt-6.2-sol\n  thinking: high\n  exclude_paths: ["~/work"]\n`,
   );
   const overlaid = loadConfig(root);
+  assert.equal(overlaid.dream.role, "leaf");
+  assert.equal(overlaid.dream.remote, "forgejo");
   assert.equal(overlaid.dream.window, "01:30-05:30");
   assert.equal(overlaid.dream.maxWrites, 4);
-  assert.equal(overlaid.dream.model, "openai/gpt-6.2-sol");
+  assert.equal(overlaid.dream.model, "openai-codex/gpt-6.2-sol");
   assert.equal(overlaid.dream.thinking, "high");
   assert.deepEqual(overlaid.dream.excludePaths, ["~/work"]);
+
+  write(root, LOCAL_CONFIG_FILE, `dream:\n  role: invalid\n`);
+  assert.throws(() => loadConfig(root), /dream\.role/);
 
   write(root, LOCAL_CONFIG_FILE, `dream:\n  window: "25:00-06:00"\n`);
   assert.throws(() => loadConfig(root), /dream\.window/);
@@ -371,6 +381,19 @@ test("renderLaunchAgentPlist, extractJsonObject, and CLI dream commands behave a
   const privateRefused = cli(["dream", "--area", "work"]);
   assert.equal(privateRefused.status, 2);
   assert.match(privateRefused.stderr, /default space only/);
+
+  const leafXml = renderLaunchAgentPlist({
+    nodeBin: "/Users/ada/.local/share/mise/shims/node",
+    wikiBin: "/Users/ada/src/memory-wiki/bin/wiki.js",
+    role: "leaf",
+    leafInterval: 1800,
+    logPath: "/Users/ada/.cache/memory-wiki/dream/launchd.log",
+    pathEnv: "/usr/local/bin:/usr/bin:/bin",
+    wikiHome: null,
+  });
+  assert.match(leafXml, /<key>StartInterval<\/key>\s*<integer>1800<\/integer>/);
+  assert.doesNotMatch(leafXml, /StartCalendarInterval/);
+  assert.match(leafXml, /<key>GIT_TERMINAL_PROMPT<\/key>\s*<string>0<\/string>/);
 });
 
 test("harvestTranscripts parses Claude Code sessions, follows active branch, redacts secrets, and skips subagents/tainted", (t) => {
@@ -561,4 +584,210 @@ process.stdout.write(JSON.stringify({ summary: "ok", creates: [], updates: [], d
   ]) {
     assert.ok(recorded.argv.includes(flag), `missing omp flag: ${flag}`);
   }
+});
+
+test("fleet dreaming: leaf pushes orphan digest ref without touching main, primary merges and watermarks per host", async (t) => {
+  const remoteDir = makeTempDir(t, "dream-fleet-remote-");
+  run("git", ["init", "--bare", "--quiet", "--initial-branch=main", remoteDir]);
+
+  const makeHost = (name) => {
+    const dir = makeTempDir(t, `dream-host-${name}-`);
+    const root = path.join(dir, "wiki");
+    const cacheDir = path.join(dir, "dream-cache");
+    const syncCacheDir = path.join(dir, "sync-cache");
+    const claudeDir = path.join(dir, "claude");
+    const ompDir = path.join(dir, "omp");
+    fs.mkdirSync(path.join(claudeDir, "proj"), { recursive: true });
+    fs.mkdirSync(path.join(ompDir, "proj"), { recursive: true });
+    return { dir, root, cacheDir, syncCacheDir, claudeDir, ompDir };
+  };
+
+  const leaf = makeHost("hyperion");
+  init(leaf.root, { now: NOW });
+  run("git", ["-C", leaf.root, "branch", "-M", "main"]);
+  run("git", ["-C", leaf.root, "remote", "add", "origin", remoteDir]);
+  const leafConfig = loadConfig(leaf.root);
+  leafConfig.dream.role = "leaf";
+  leafConfig.sync.host = "hyperion";
+  leafConfig.dream.repoRoots = [];
+  syncDefault(leaf.root, leafConfig, { cacheDir: leaf.syncCacheDir, now: NOW });
+
+  const primary = makeHost("sigil");
+  run("git", ["clone", "--quiet", remoteDir, primary.root]);
+  const primaryConfig = loadConfig(primary.root);
+  primaryConfig.dream.role = "primary";
+  primaryConfig.sync.host = "sigil";
+  primaryConfig.dream.repoRoots = [];
+  primaryConfig.dream.minTurns = 1;
+
+  // Add a live capture on hyperion and push it to main so primary must pull before dreaming.
+  capture(
+    leaf.root,
+    leafConfig,
+    { by: "omp/test", type: "Entity", title: "Forgejo", description: "Tailnet Git hub on codex." },
+    { now: NOW },
+  );
+  syncDefault(leaf.root, leafConfig, { cacheDir: leaf.syncCacheDir, now: NOW });
+
+  // Leave an uncommitted file on leaf to prove leaf digest push never touches working tree or HEAD.
+  write(leaf.root, "untracked-note.tmp", "dirty");
+  const leafHeadBefore = run("git", ["-C", leaf.root, "rev-parse", "HEAD"]).trim();
+
+  const t1 = "2026-11-21T01:00:00Z";
+  const t2 = "2026-11-21T01:05:00Z";
+  const leafTranscript = path.join(leaf.claudeDir, "proj", "s1.jsonl");
+  fs.writeFileSync(
+    leafTranscript,
+    jsonl([
+      {
+        type: "user",
+        uuid: "u1",
+        parentUuid: null,
+        isSidechain: false,
+        cwd: "/Users/tester/src/memory-wiki",
+        sessionId: "h-claude-1",
+        timestamp: t1,
+        message: { role: "user", content: "Hyperion switched wiki sync to Forgejo deploy keys." },
+      },
+      {
+        type: "assistant",
+        uuid: "a1",
+        parentUuid: "u1",
+        isSidechain: false,
+        timestamp: t2,
+        message: { role: "assistant", content: [{ type: "text", text: "Deploy key bypasses Secretive cleanly." }] },
+      },
+    ]),
+  );
+
+  // Leaf publishes immediately even during daytime and on battery (no AC/window guards).
+  const daytime = new Date(2026, 10, 21, 14, 0, 0);
+  const pub1 = await runDream(leaf.root, leafConfig, {
+    now: daytime,
+    cacheDir: leaf.cacheDir,
+    sourceDirs: { claude: [leaf.claudeDir], omp: [leaf.ompDir] },
+    checkPower: () => ({ onAc: false, detail: "Battery Power" }),
+  });
+  assert.equal(pub1.status, "published");
+  assert.equal(pub1.pushed, true);
+  assert.equal(pub1.ref, `${DREAM_REF_PREFIX}hyperion`);
+  assert.equal(run("git", ["-C", leaf.root, "rev-parse", "HEAD"]).trim(), leafHeadBefore);
+  assert.equal(run("git", ["-C", remoteDir, "for-each-ref", "--format=%(refname)", "refs/heads"]).trim(), "refs/heads/main");
+
+  // Re-running leaf with no transcript changes is a zero-network noop.
+  const pubNoop = await runDream(leaf.root, leafConfig, {
+    now: new Date(daytime.getTime() + 60_000),
+    cacheDir: leaf.cacheDir,
+    sourceDirs: { claude: [leaf.claudeDir], omp: [leaf.ompDir] },
+  });
+  assert.equal(pubNoop.status, "noop");
+  assert.equal(pubNoop.pushed, false);
+
+  // Sigil has its own omp transcript too.
+  fs.writeFileSync(
+    path.join(primary.ompDir, "proj", "s2.jsonl"),
+    jsonl([
+      { type: "session", version: 3, id: "s-omp-1", timestamp: t1, cwd: "/Users/tester/src/clio" },
+      { type: "message", id: "u1", parentId: "", timestamp: t1, message: { role: "user", content: [{ type: "text", text: "Sigil runs as the primary nightly wiki dreamer." }] } },
+    ]),
+  );
+
+  const seenPrompts = [];
+  const night = new Date(2026, 10, 21, 3, 15, 0);
+  const dream1 = await runDream(primary.root, primaryConfig, {
+    now: night,
+    cacheDir: primary.cacheDir,
+    syncCacheDir: primary.syncCacheDir,
+    sourceDirs: { omp: [primary.ompDir], claude: [primary.claudeDir] },
+    checkPower: () => ({ onAc: true, detail: "AC Power" }),
+    invokeModel: async (_opts, prompts) => {
+      seenPrompts.push(prompts.user);
+      return JSON.stringify({
+        summary: "Recorded fleet dreaming from hyperion and sigil.",
+        creates: [
+          {
+            type: "Concept",
+            title: "Fleet Dreaming",
+            description: "Single primary dreamer fed by leaf digests over Forgejo refs.",
+            body: "Uses [Forgejo](../entities/forgejo.md) deploy keys.",
+          },
+        ],
+        updates: [],
+        deprecations: [],
+        now: "## Stack\n\n* Fleet dreaming on sigil.\n",
+      });
+    },
+  });
+
+  assert.equal(dream1.status, "completed");
+  assert.equal(dream1.pushed, true);
+  assert.equal(dream1.postSyncError, null);
+  assert.equal(seenPrompts.length, 1);
+  assert.match(seenPrompts[0], /hyperion:claude\/h-claude-1/);
+  assert.match(seenPrompts[0], /Hyperion switched wiki sync to Forgejo deploy keys/);
+  assert.match(seenPrompts[0], /sigil:omp\/s-omp-1/);
+  assert.match(seenPrompts[0], /Sigil runs as the primary nightly wiki dreamer/);
+  assert.equal(loadDreamState(primary.cacheDir).remoteWatermarks.hyperion, Date.parse(t2));
+
+  // Verify primary pushed the new concept to remote main (leaf can pull it once clean).
+  fs.rmSync(path.join(leaf.root, "untracked-note.tmp"));
+  const syncedBack = syncDefault(leaf.root, leafConfig, { cacheDir: leaf.syncCacheDir, now: night });
+  assert.equal(syncedBack.pulled, true);
+  assert.ok(concepts(leaf.root, leafConfig).some((c) => c.id === "concepts/fleet-dreaming"));
+
+  // Next night with no new turns on either host: primary sees hyperion watermark and exits noop (0 LLM calls).
+  const night2 = new Date(2026, 10, 22, 3, 15, 0);
+  const noop2 = await runDream(primary.root, primaryConfig, {
+    now: night2,
+    cacheDir: primary.cacheDir,
+    syncCacheDir: primary.syncCacheDir,
+    sourceDirs: { omp: [primary.ompDir], claude: [primary.claudeDir] },
+    checkPower: () => ({ onAc: true, detail: "AC Power" }),
+    invokeModel: async () => {
+      throw new Error("should not invoke model when all leaf turns were already watermarked");
+    },
+  });
+  assert.equal(noop2.status, "noop");
+
+  // Append a new turn on hyperion, republish rolling digest, and verify primary sees ONLY the new turn.
+  const t3 = "2026-11-22T18:00:00Z";
+  fs.appendFileSync(
+    leafTranscript,
+    jsonl([
+      {
+        type: "user",
+        uuid: "u2",
+        parentUuid: "a1",
+        isSidechain: false,
+        cwd: "/Users/tester/src/memory-wiki",
+        sessionId: "h-claude-1",
+        timestamp: t3,
+        message: { role: "user", content: "Added Aster as a second leaf host for wiki dreaming." },
+      },
+    ]),
+  );
+  const pub2 = await runDream(leaf.root, leafConfig, {
+    now: new Date("2026-11-22T19:00:00Z"),
+    cacheDir: leaf.cacheDir,
+    sourceDirs: { claude: [leaf.claudeDir], omp: [leaf.ompDir] },
+  });
+  assert.equal(pub2.status, "published");
+
+  const night3 = new Date(2026, 10, 23, 3, 15, 0);
+  let prompt3 = "";
+  const dream3 = await runDream(primary.root, primaryConfig, {
+    now: night3,
+    cacheDir: primary.cacheDir,
+    syncCacheDir: primary.syncCacheDir,
+    sourceDirs: { omp: [primary.ompDir], claude: [primary.claudeDir] },
+    checkPower: () => ({ onAc: true, detail: "AC Power" }),
+    invokeModel: async (_opts, prompts) => {
+      prompt3 = prompts.user;
+      return JSON.stringify({ summary: "Checked new hyperion turn.", creates: [], updates: [], deprecations: [], now: null });
+    },
+  });
+  assert.equal(dream3.status, "completed");
+  assert.match(prompt3, /Added Aster as a second leaf host/);
+  assert.doesNotMatch(prompt3, /Hyperion switched wiki sync to Forgejo deploy keys/);
+  assert.equal(loadDreamState(primary.cacheDir).remoteWatermarks.hyperion, Date.parse(t3));
 });

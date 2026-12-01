@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 export const LAUNCH_AGENT_LABEL = "io.sowilo.memory-wiki.dream";
+export const DEFAULT_LEAF_INTERVAL = 3600;
 // The label before the io.sowilo rename; install and uninstall remove it.
 const LEGACY_LAUNCH_AGENT_LABEL = "local.memory-wiki.dream";
 
@@ -40,17 +41,30 @@ export const launchAgentPath = (home = os.homedir()) =>
 
 // launchd runs the job through libexec/<label>, which keeps the Mac awake, so
 // Login Items lists it by its label rather than as caffeinate.
-export function renderLaunchAgentPlist({ nodeBin, wikiBin, slots, logPath, pathEnv, wikiHome }) {
+export function renderLaunchAgentPlist({
+  nodeBin,
+  wikiBin,
+  role = "standalone",
+  slots = ["03:15", "05:00"],
+  leafInterval = 3600,
+  logPath,
+  pathEnv,
+  wikiHome,
+}) {
   const args = [path.resolve(path.dirname(wikiBin), "..", "libexec", LAUNCH_AGENT_LABEL), nodeBin, wikiBin, "dream"];
-  const intervals = slots
-    .map((slot) => {
-      const [h, m] = slot.split(":").map(Number);
-      return `\t\t<dict>\n\t\t\t<key>Hour</key>\n\t\t\t<integer>${h}</integer>\n\t\t\t<key>Minute</key>\n\t\t\t<integer>${m}</integer>\n\t\t</dict>`;
-    })
-    .join("\n");
+  const scheduleXml =
+    role === "leaf"
+      ? `\t<key>StartInterval</key>\n\t<integer>${leafInterval}</integer>`
+      : `\t<key>StartCalendarInterval</key>\n\t<array>\n${slots
+          .map((slot) => {
+            const [h, m] = slot.split(":").map(Number);
+            return `\t\t<dict>\n\t\t\t<key>Hour</key>\n\t\t\t<integer>${h}</integer>\n\t\t\t<key>Minute</key>\n\t\t\t<integer>${m}</integer>\n\t\t</dict>`;
+          })
+          .join("\n")}\n\t</array>`;
   const envXml = [
     ["PATH", pathEnv],
     ["MEMORY_WIKI_DEFAULT_ONLY", "1"],
+    ["GIT_TERMINAL_PROMPT", "0"],
     ...(wikiHome ? [["MEMORY_WIKI_HOME", wikiHome]] : []),
   ]
     .map(([k, v]) => `\t\t<key>${xmlEscape(k)}</key>\n\t\t<string>${xmlEscape(v)}</string>`)
@@ -66,10 +80,7 @@ export function renderLaunchAgentPlist({ nodeBin, wikiBin, slots, logPath, pathE
 \t<array>
 ${args.map((a) => `\t\t<string>${xmlEscape(a)}</string>`).join("\n")}
 \t</array>
-\t<key>StartCalendarInterval</key>
-\t<array>
-${intervals}
-\t</array>
+${scheduleXml}
 \t<key>EnvironmentVariables</key>
 \t<dict>
 ${envXml}
@@ -101,7 +112,16 @@ function stableNodeBin(fallback, home) {
   return fallback;
 }
 
-export function installLaunchAgent({ nodeBin, wikiBin, slots, cacheDir, wikiHome = null, home = os.homedir() }) {
+export function installLaunchAgent({
+  nodeBin,
+  wikiBin,
+  role = "standalone",
+  slots = ["03:15", "05:00"],
+  leafInterval = 3600,
+  cacheDir,
+  wikiHome = null,
+  home = os.homedir(),
+}) {
   if (process.platform !== "darwin") throw new Error("launchd scheduling is macOS-only");
   const resolvedNode = nodeBin ?? stableNodeBin(process.execPath, home);
   const plistPath = launchAgentPath(home);
@@ -120,14 +140,17 @@ export function installLaunchAgent({ nodeBin, wikiBin, slots, cacheDir, wikiHome
       "/bin",
     ]),
   ].join(":");
-  fs.writeFileSync(plistPath, renderLaunchAgentPlist({ nodeBin: resolvedNode, wikiBin, slots, logPath, pathEnv, wikiHome }));
+  fs.writeFileSync(
+    plistPath,
+    renderLaunchAgentPlist({ nodeBin: resolvedNode, wikiBin, role, slots, leafInterval, logPath, pathEnv, wikiHome }),
+  );
 
   const domain = `gui/${process.getuid()}`;
   removeLegacyLaunchAgent(domain, home);
   spawnSync("launchctl", ["bootout", `${domain}/${LAUNCH_AGENT_LABEL}`], { encoding: "utf8" });
   const res = spawnSync("launchctl", ["bootstrap", domain, plistPath], { encoding: "utf8" });
   if (res.status !== 0) throw new Error(`launchctl bootstrap failed: ${(res.stderr || res.stdout).trim()}`);
-  return { label: LAUNCH_AGENT_LABEL, plistPath, logPath, slots };
+  return { label: LAUNCH_AGENT_LABEL, plistPath, logPath, role, slots, leafInterval };
 }
 
 function removeLegacyLaunchAgent(domain, home) {

@@ -8,13 +8,13 @@ import path from "node:path";
 import { privateReference } from "../policy.js";
 
 export const DREAM_MARKER = "<!-- memory-wiki-dream -->";
+export const DEFAULT_LOOKBACK_DAYS = 7;
 export const SECRET_RE =
   /\b(?:(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AGE-SECRET-KEY-1[0-9A-Z]{20,}|op:\/\/[^\s"'`<>]+|Bearer\s+[A-Za-z0-9._-]{24,})\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_USER_CHARS = 1200;
 const MAX_ASSISTANT_CHARS = 1500;
 const MAX_CODE_BLOCK_CHARS = 500;
-const DEFAULT_LOOKBACK_DAYS = 7;
 const MAX_RUN_HISTORY = 20;
 const TAINT_TYPES = new Set(["memory-private", "memory-wiki.private", "llm-wiki.private"]);
 const TRIVIAL_USER =
@@ -28,18 +28,30 @@ export function expandHome(value, home = os.homedir()) {
   return value === "~" ? home : value.startsWith("~/") ? path.join(home, value.slice(2)) : value;
 }
 
+function normalizeDreamState(raw = {}) {
+  const remoteWatermarks = {};
+  if (raw?.remoteWatermarks && typeof raw.remoteWatermarks === "object" && !Array.isArray(raw.remoteWatermarks)) {
+    for (const [host, ts] of Object.entries(raw.remoteWatermarks)) {
+      if (typeof host === "string" && host.trim() && Number.isFinite(ts) && ts > 0) remoteWatermarks[host.trim()] = ts;
+    }
+  }
+  return {
+    version: 1,
+    lastRunAt: typeof raw?.lastRunAt === "string" ? raw.lastRunAt : null,
+    lastSucceededAt: typeof raw?.lastSucceededAt === "string" ? raw.lastSucceededAt : null,
+    lastHygieneAt: typeof raw?.lastHygieneAt === "string" ? raw.lastHygieneAt : null,
+    lastPublishedAt: typeof raw?.lastPublishedAt === "string" ? raw.lastPublishedAt : null,
+    lastPublishedHash: typeof raw?.lastPublishedHash === "string" ? raw.lastPublishedHash : null,
+    remoteWatermarks,
+    runs: Array.isArray(raw?.runs) ? raw.runs.slice(0, MAX_RUN_HISTORY) : [],
+  };
+}
+
 export function loadDreamState(cacheDir) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(cacheDir, "state.json"), "utf8"));
-    return {
-      version: 1,
-      lastRunAt: typeof parsed.lastRunAt === "string" ? parsed.lastRunAt : null,
-      lastSucceededAt: typeof parsed.lastSucceededAt === "string" ? parsed.lastSucceededAt : null,
-      lastHygieneAt: typeof parsed.lastHygieneAt === "string" ? parsed.lastHygieneAt : null,
-      runs: Array.isArray(parsed.runs) ? parsed.runs.slice(0, MAX_RUN_HISTORY) : [],
-    };
+    return normalizeDreamState(JSON.parse(fs.readFileSync(path.join(cacheDir, "state.json"), "utf8")));
   } catch {
-    return { version: 1, lastRunAt: null, lastSucceededAt: null, lastHygieneAt: null, runs: [] };
+    return normalizeDreamState();
   }
 }
 
@@ -47,14 +59,7 @@ export function saveDreamState(cacheDir, state) {
   fs.mkdirSync(cacheDir, { recursive: true });
   const file = path.join(cacheDir, "state.json");
   const tmp = `${file}.tmp-${process.pid}`;
-  const data = {
-    version: 1,
-    lastRunAt: state.lastRunAt ?? null,
-    lastSucceededAt: state.lastSucceededAt ?? null,
-    lastHygieneAt: state.lastHygieneAt ?? null,
-    runs: (state.runs ?? []).slice(0, MAX_RUN_HISTORY),
-  };
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+  fs.writeFileSync(tmp, `${JSON.stringify(normalizeDreamState(state), null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
 
@@ -354,11 +359,26 @@ function formatTurn(turn) {
   return `${turn.role === "user" ? "USER" : "ASSISTANT"}${date}: ${turn.text}`;
 }
 
-function packDigest(sessions, maxChars) {
+export function countSubstantiveTurns(sessions) {
+  let totalUserTurns = 0;
+  let substantiveTurns = 0;
+  for (const s of sessions) {
+    for (const t of s.turns ?? []) {
+      if (t.role !== "user") continue;
+      totalUserTurns++;
+      if (t.text.trim().length >= 12 && !TRIVIAL_USER.test(t.text.trim())) {
+        substantiveTurns++;
+      }
+    }
+  }
+  return { totalUserTurns, substantiveTurns };
+}
+
+export function packDigest(sessions, maxChars) {
   if (sessions.length === 0) return { text: "", truncated: false, included: [] };
   const byProject = new Map();
   for (const s of sessions) {
-    const key = s.cwd || `${s.source}:${s.sessionId}`;
+    const key = `${s.host || ""}:${s.cwd || `${s.source}:${s.sessionId}`}`;
     if (!byProject.has(key)) byProject.set(key, []);
     byProject.get(key).push(s);
   }
@@ -375,7 +395,7 @@ function packDigest(sessions, maxChars) {
   let truncated = false;
   for (const s of ordered) {
     const head = [
-      `### Session ${s.source}/${s.sessionId.slice(0, 12)}`,
+      `### Session ${s.host ? `${s.host}:` : ""}${s.source}/${s.sessionId.slice(0, 12)}`,
       s.cwd ? `cwd=${s.cwd}` : "",
       s.title ? `title="${s.title}"` : "",
     ]
@@ -418,7 +438,7 @@ export function harvestTranscripts(
   root,
   config,
   state,
-  { now = Date.now(), days = null, home = os.homedir(), env = process.env, sourceDirs } = {},
+  { now = Date.now(), days = null, home = os.homedir(), env = process.env, sourceDirs, host = null } = {},
 ) {
   const areas = Object.keys(config.areas ?? {});
   const sinceMs =
@@ -430,8 +450,6 @@ export function harvestTranscripts(
 
   const discovered = discoverFiles({ home, env, sourceDirs });
   const sessions = [];
-  let totalUserTurns = 0;
-  let substantiveTurns = 0;
   let skippedTainted = 0;
   let skippedExcluded = 0;
   let scannedFiles = 0;
@@ -476,11 +494,15 @@ export function harvestTranscripts(
 
     const userTurns = parsed.turns.filter((t) => t.role === "user");
     if (userTurns.length === 0) continue;
-    totalUserTurns += userTurns.length;
-    substantiveTurns += userTurns.filter((t) => t.text.trim().length >= 12 && !TRIVIAL_USER.test(t.text.trim())).length;
-    sessions.push({ ...parsed, path: item.path, maxTs: parsed.maxTs || stat.mtimeMs });
+    sessions.push({
+      ...(host ? { host } : {}),
+      ...parsed,
+      path: item.path,
+      maxTs: parsed.maxTs || stat.mtimeMs,
+    });
   }
 
+  const { totalUserTurns, substantiveTurns } = countSubstantiveTurns(sessions);
   const packed = packDigest(sessions, config.dream.maxInputChars);
   return {
     sessions: packed.included,

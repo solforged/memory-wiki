@@ -33,6 +33,7 @@ const VALUE_FLAGS = new Set([
   "--days",
   "--model",
   "--thinking",
+  "--role",
   "--interval",
 ]);
 

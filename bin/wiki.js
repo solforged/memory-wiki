@@ -64,9 +64,9 @@ Maintain
   init                 create the wiki
   lint [--strict]      conformance, links, staleness; --strict also fails on warnings
   dream [run|status|undo|schedule]
-                       off-hours default-space consolidation from local agent transcripts
-      run:      [--now] [--dry-run] [--force] [--days N] [--model ID] [--thinking LVL]
-      schedule: [status|install|uninstall]  (macOS launchd LaunchAgent)
+                       off-hours default-space consolidation (standalone, primary, or leaf digest push)
+      run:      [--now] [--dry-run] [--force] [--days N] [--role ROLE] [--remote NAME] [--model ID] [--thinking LVL]
+      schedule: [status|install|uninstall] [--role ROLE] [--interval SEC]  (macOS launchd LaunchAgent)
   sync [run|status|schedule]
                        sync the default-space Git repository with a remote (e.g. tailnet Forgejo)
       run:      [--remote NAME] [--pull|--push]
@@ -133,6 +133,7 @@ function parse(argv) {
         days: { type: "string" },
         model: { type: "string" },
         thinking: { type: "string" },
+        role: { type: "string" },
         interval: { type: "string" },
       },
     });
@@ -560,17 +561,42 @@ async function main() {
         throw new UsageError("dream operates on the default space only (never private areas)");
       }
       const [sub = "run", subArg] = rest;
+      const roleOverride = flags.role?.trim() || null;
+      if (roleOverride && !wiki.DREAM_ROLES.has(roleOverride)) {
+        throw new UsageError('--role must be "standalone", "primary", or "leaf"');
+      }
+      const effectiveRole = roleOverride ?? config.dream.role;
+      const effectiveRemote = flags.remote?.trim() || config.dream.remote;
       if (sub === "status") {
         const info = wiki.dreamStatus(root, config);
         if (flags.json) json(info);
         else {
           const sched = info.schedule.loaded ? "loaded" : info.schedule.installed ? "installed (not loaded)" : "not installed";
+          const schedDetail =
+            info.config.role === "leaf"
+              ? `leaf`
+              : `${info.config.window}, slots ${info.config.slots.join(", ")}`;
+          const roleDetail =
+            info.config.role === "standalone"
+              ? "standalone"
+              : `${info.config.role} (remote: ${info.config.remote}, host: ${info.host})`;
           const lines = [
-            `Schedule: ${sched} (${info.config.window}, slots ${info.config.slots.join(", ")})`,
-            `Model:    ${info.config.model}${info.config.thinking ? ` (thinking: ${info.config.thinking})` : ""}`,
-            `Last run: ${info.lastRunAt ?? "never"}`,
+            `Role:     ${roleDetail}`,
+            `Schedule: ${sched} (${schedDetail})`,
           ];
-          if (info.lastDigest) lines.push("", info.lastDigest.trimEnd());
+          if (info.config.role === "leaf") {
+            lines.push(`Published: ${info.lastPublishedAt ?? "never"}`);
+          } else {
+            lines.push(`Model:    ${info.config.model}${info.config.thinking ? ` (thinking: ${info.config.thinking})` : ""}`);
+          }
+          lines.push(`Last run: ${info.lastRunAt ?? "never"}`);
+          const peers = Object.entries(info.remoteWatermarks ?? {});
+          if (peers.length > 0) {
+            lines.push(
+              `Peers:    ${peers.map(([peer, ts]) => `${peer} (${new Date(ts).toISOString()})`).join(", ")}`,
+            );
+          }
+          if (info.lastDigest && info.config.role !== "leaf") lines.push("", info.lastDigest.trimEnd());
           print(lines.join("\n"));
         }
         return 0;
@@ -583,21 +609,41 @@ async function main() {
       }
       if (sub === "schedule") {
         const action = subArg ?? "status";
+        let leafInterval = wiki.DEFAULT_LEAF_INTERVAL;
+        if (flags.interval !== undefined) {
+          leafInterval = Number(flags.interval);
+          if (!Number.isInteger(leafInterval) || leafInterval < 300) {
+            throw new UsageError("--interval takes an integer >= 300 (seconds)");
+          }
+        }
+        const schedDetail =
+          effectiveRole === "leaf"
+            ? `leaf, interval ${leafInterval}s`
+            : `${effectiveRole}, ${config.dream.window}, slots ${config.dream.slots.join(", ")}`;
         if (action === "status") {
           const st = wiki.launchAgentStatus();
-          if (flags.json) json({ ...st, window: config.dream.window, slots: config.dream.slots });
-          else print(`${st.label}: ${st.loaded ? "loaded" : st.installed ? "installed" : "not installed"} (${config.dream.window}, slots ${config.dream.slots.join(", ")})`);
+          if (flags.json) {
+            json({ ...st, role: effectiveRole, window: config.dream.window, slots: config.dream.slots, leafInterval });
+          } else {
+            print(`${st.label}: ${st.loaded ? "loaded" : st.installed ? "installed" : "not installed"} (${schedDetail})`);
+          }
           return 0;
         }
         if (action === "install") {
           const res = wiki.installLaunchAgent({
             wikiBin: fileURLToPath(import.meta.url),
+            role: effectiveRole,
             slots: config.dream.slots,
+            leafInterval,
             cacheDir: wiki.dreamCacheDir(),
             wikiHome: process.env.MEMORY_WIKI_HOME?.trim() || null,
           });
           if (flags.json) json(res);
-          else print(`Installed ${res.label} at ${res.plistPath} (slots: ${res.slots.join(", ")}, log: ${res.logPath})`);
+          else {
+            const cadence =
+              res.role === "leaf" ? `role: leaf, interval: ${res.leafInterval}s` : `role: ${res.role}, slots: ${res.slots.join(", ")}`;
+            print(`Installed ${res.label} at ${res.plistPath} (${cadence}, log: ${res.logPath})`);
+          }
           return 0;
         }
         if (action === "uninstall") {
@@ -615,6 +661,9 @@ async function main() {
         if (!Number.isFinite(days) || days <= 0) throw new UsageError("--days takes a positive number");
       }
       const result = await wiki.runDream(root, config, {
+        role: roleOverride,
+        remote: effectiveRemote,
+        host: flags.host?.trim() || null,
         bypassGuards: Boolean(flags.now),
         force: Boolean(flags.force),
         dryRun: Boolean(flags["dry-run"]),
@@ -624,7 +673,12 @@ async function main() {
       });
       if (flags.json) json(result);
       else if (result.status === "skipped" || result.status === "noop") print(`dream ${result.status}: ${result.reason}`);
-      else {
+      else if (result.role === "leaf") {
+        const verb = result.status === "dry-run" ? "would publish" : "published";
+        print(
+          `dream ${verb}: ${result.stats.sessions} sessions (${result.stats.substantiveTurns} substantive turns) to ${result.remote} ${result.ref}`,
+        );
+      } else {
         print(result.digest.trimEnd());
         if (flags["dry-run"] && result.applied.length > 0) {
           for (const a of result.applied) print(`\n=== ${a.kind.toUpperCase()} ${a.id} ===\n${a.preview?.after?.trimEnd() ?? ""}`);

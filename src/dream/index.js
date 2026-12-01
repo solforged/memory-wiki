@@ -1,12 +1,14 @@
 // Dream pipeline orchestrator: guards, headless omp completion, DreamPlan
-// validation, guardrailed atomic writes via src/write.js, status, and undo.
+// validation, guardrailed atomic writes via src/write.js, fleet leaf/primary
+// digest sync, status, and undo.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { areaOf, concepts, findConcept, scan } from "../bundle.js";
-import { TYPE_DIRS } from "../config.js";
+import { DREAM_ROLES, TYPE_DIRS, defaultHost } from "../config.js";
+import { syncDefault } from "../git-sync.js";
 import { gitIn } from "../git.js";
 import { extractLinks, resolveTarget } from "../links.js";
 import { lint } from "../lint.js";
@@ -14,16 +16,21 @@ import { timestamp } from "../okf.js";
 import { privateReference } from "../policy.js";
 import { capture, deprecate, reindex, writeNow } from "../write.js";
 import { buildDreamContext, buildDreamPrompts } from "./context.js";
+import { DREAM_REF_PREFIX, digestContentHash, fetchRemoteDigests, publishLeafDigest } from "./fleet.js";
 import {
+  DEFAULT_LOOKBACK_DAYS,
   DREAM_MARKER,
   SECRET_RE,
+  countSubstantiveTurns,
   dreamCacheDir,
   harvestTranscripts,
   loadDreamState,
+  packDigest,
   saveDreamState,
   scrubSecrets,
 } from "./harvest.js";
 import {
+  DEFAULT_LEAF_INTERVAL,
   LAUNCH_AGENT_LABEL,
   checkAcPower,
   inOffHoursWindow,
@@ -420,15 +427,19 @@ function applyPlan(root, config, plan, context, { by, now, dryRun, home, env }) 
 }
 
 export function formatDreamDigest(run) {
+  const remoteHosts = run.stats?.remoteHosts?.length
+    ? `; remote hosts: ${run.stats.remoteHosts.map((h) => `${h.host}(${h.sessions})`).join(", ")}`
+    : "";
   const lines = [
     `# memory-wiki dream — ${run.at}`,
     "",
     `- **Status**: ${run.status}${run.reason ? ` (${run.reason})` : ""}`,
     run.model ? `- **Model**: ${run.model}` : "",
     run.stats
-      ? `- **Harvest**: ${run.stats.sessions} sessions (${run.stats.substantiveTurns} substantive turns; ${run.stats.skippedTainted} tainted skipped, ${run.stats.skippedExcluded} excluded)`
+      ? `- **Harvest**: ${run.stats.sessions} sessions (${run.stats.substantiveTurns} substantive turns; ${run.stats.skippedTainted} tainted skipped, ${run.stats.skippedExcluded} excluded${remoteHosts})`
       : "",
     run.summary ? `- **Summary**: ${run.summary}` : "",
+    run.postSyncError ? `- **Sync warning**: ${run.postSyncError}` : "",
   ].filter(Boolean);
 
   if (run.applied?.length) {
@@ -457,6 +468,9 @@ export async function runDream(
   config,
   {
     now = new Date(),
+    role: roleOverride = null,
+    remote: remoteOverride = null,
+    host: hostOverride = null,
     bypassGuards = false,
     force = false,
     dryRun = false,
@@ -464,6 +478,7 @@ export async function runDream(
     model = null,
     thinking = undefined,
     cacheDir,
+    syncCacheDir: syncCacheDirOverride,
     home = os.homedir(),
     env = process.env,
     sourceDirs,
@@ -471,33 +486,127 @@ export async function runDream(
     invokeModel = invokeOmp,
   } = {},
 ) {
-  const safeEnv = { ...env, MEMORY_WIKI_DEFAULT_ONLY: "1" };
+  const safeEnv = { ...env, MEMORY_WIKI_DEFAULT_ONLY: "1", GIT_TERMINAL_PROMPT: "0" };
   const dir = cacheDir ?? dreamCacheDir(safeEnv);
+  const role = roleOverride ?? config.dream.role ?? "standalone";
+  if (!DREAM_ROLES.has(role)) {
+    throw new Error(`dream role must be "standalone", "primary", or "leaf" (got "${role}")`);
+  }
+  const remote = remoteOverride ?? config.dream.remote ?? "origin";
+  const host = hostOverride ?? config.sync?.host ?? defaultHost(safeEnv);
   const effectiveModel = model ?? config.dream.model;
   const effectiveThinking = thinking !== undefined ? thinking : config.dream.thinking;
   const at = now.toISOString();
 
-  if (!bypassGuards && !dryRun) {
+  if (role !== "leaf" && !bypassGuards && !dryRun) {
     if (!inOffHoursWindow(config.dream.window, now)) {
-      return { status: "skipped", reason: `outside off-hours window ${config.dream.window}`, at };
+      return { status: "skipped", role, reason: `outside off-hours window ${config.dream.window}`, at };
     }
     const power = checkPower();
-    if (!power.onAc) return { status: "skipped", reason: `on ${power.detail} (AC power required)`, at };
+    if (!power.onAc) return { status: "skipped", role, reason: `on ${power.detail} (AC power required)`, at };
   }
 
   const release = acquireLock(dir);
-  if (!release) return { status: "skipped", reason: "another dream run is already in progress", at };
+  if (!release) return { status: "skipped", role, reason: "another dream run is already in progress", at };
 
   try {
     const state = loadDreamState(dir);
+    if (role === "leaf") {
+      const harvest = harvestTranscripts(
+        root,
+        config,
+        {},
+        { now: now.getTime(), days: days ?? DEFAULT_LOOKBACK_DAYS, home, env: safeEnv, sourceDirs, host },
+      );
+      const pub = publishLeafDigest(root, {
+        remote,
+        host,
+        sessions: harvest.sessions,
+        previousHash: state.lastPublishedHash,
+        force,
+        dryRun,
+        maxChars: config.dream.maxInputChars,
+        now,
+        env: safeEnv,
+      });
+      if (!dryRun) {
+        state.lastRunAt = at;
+        if (pub.pushed) {
+          state.lastPublishedAt = at;
+          state.lastPublishedHash = pub.contentHash;
+        }
+        saveDreamState(dir, state);
+      }
+      return {
+        ...pub,
+        role,
+        at,
+        stats: {
+          sessions: pub.sessions,
+          substantiveTurns: pub.substantiveTurns,
+          skippedTainted: harvest.skippedTainted,
+          skippedExcluded: harvest.skippedExcluded,
+        },
+      };
+    }
+
     if (!bypassGuards && !dryRun && !force && days === null && state.lastSucceededAt) {
       const hours = (now.getTime() - Date.parse(state.lastSucceededAt)) / 3_600_000;
       if (Number.isFinite(hours) && hours < COOLDOWN_HOURS) {
-        return { status: "skipped", reason: `cooldown (${hours.toFixed(1)}h < ${COOLDOWN_HOURS}h)`, at };
+        return { status: "skipped", role, reason: `cooldown (${hours.toFixed(1)}h < ${COOLDOWN_HOURS}h)`, at };
       }
     }
 
-    const harvest = harvestTranscripts(root, config, state, { now: now.getTime(), days, home, env: safeEnv, sourceDirs });
+    let remoteData = null;
+    if (role === "primary") {
+      if (!dryRun) {
+        const preSync = syncDefault(root, config, {
+          remote,
+          pullOnly: true,
+          cacheDir: syncCacheDirOverride,
+          env: safeEnv,
+          now,
+        });
+        if (preSync.status === "skipped") {
+          return { status: "skipped", role, reason: `pre-dream sync skipped: ${preSync.reason}`, at };
+        }
+      }
+      remoteData = fetchRemoteDigests(root, config, {
+        remote,
+        selfHost: host,
+        watermarks: state.remoteWatermarks,
+        now: now.getTime(),
+        days,
+        home,
+        env: safeEnv,
+      });
+    }
+
+    const localHarvest = harvestTranscripts(root, config, state, {
+      now: now.getTime(),
+      days,
+      home,
+      env: safeEnv,
+      sourceDirs,
+      host: role === "primary" ? host : null,
+    });
+
+    let harvest = localHarvest;
+    if (remoteData) {
+      const combined = [...localHarvest.sessions, ...remoteData.sessions];
+      const packed = packDigest(combined, config.dream.maxInputChars);
+      const counts = countSubstantiveTurns(combined);
+      harvest = {
+        ...localHarvest,
+        sessions: packed.included,
+        digestText: packed.text,
+        truncated: packed.truncated,
+        totalUserTurns: counts.totalUserTurns,
+        substantiveTurns: counts.substantiveTurns,
+        skippedTainted: localHarvest.skippedTainted + remoteData.skippedTainted,
+      };
+    }
+
     const context = buildDreamContext(root, config, harvest, state, { now: now.getTime(), force, days, home, env: safeEnv });
     const stats = {
       sessions: harvest.sessions.length,
@@ -508,12 +617,20 @@ export async function runDream(
       staleConcepts: context.staleCount,
       orphanConcepts: context.orphanCount,
       nowNeedsRefresh: context.nowNeedsRefresh,
+      ...(remoteData ? { remoteHosts: remoteData.hosts } : {}),
     };
 
     if (!context.hasActionableWork) {
-      const noop = { status: "noop", reason: "no new transcripts, drift, or due hygiene", at, stats };
+      const noop = { status: "noop", role, reason: "no new transcripts, drift, or due hygiene", at, stats };
       if (!dryRun) {
         state.lastRunAt = at;
+        if (remoteData) {
+          for (const info of remoteData.hosts) {
+            if (info.substantiveTurns === 0 && info.watermark) {
+              state.remoteWatermarks[info.host] = info.watermark;
+            }
+          }
+        }
         saveDreamState(dir, state);
       }
       return noop;
@@ -530,9 +647,32 @@ export async function runDream(
       env: safeEnv,
     });
 
+    let pushed = false;
+    let postSyncError = null;
+    if (!dryRun) {
+      state.lastRunAt = at;
+      state.lastSucceededAt = at;
+      if (context.hygieneDue) state.lastHygieneAt = at;
+      if (remoteData) state.remoteWatermarks = remoteData.nextWatermarks;
+      if (role === "primary" && outcome.commits.length > 0) {
+        try {
+          const postSync = syncDefault(root, config, {
+            remote,
+            cacheDir: syncCacheDirOverride,
+            env: safeEnv,
+            now,
+          });
+          pushed = Boolean(postSync.pushed);
+        } catch (error) {
+          postSyncError = error.message;
+        }
+      }
+    }
+
     const id = `${at.slice(0, 10)}-${randomBytes(3).toString("hex")}`;
     const result = {
       id,
+      role,
       status: dryRun ? "dry-run" : "completed",
       at,
       model: effectiveModel,
@@ -543,16 +683,15 @@ export async function runDream(
       rejected: outcome.rejected,
       commits: outcome.commits,
       lintErrors: outcome.lintErrors,
+      ...(role === "primary" ? { pushed, postSyncError } : {}),
       digest: "",
     };
     result.digest = formatDreamDigest(result);
 
     if (!dryRun) {
-      state.lastRunAt = at;
-      state.lastSucceededAt = at;
-      if (context.hygieneDue) state.lastHygieneAt = at;
       state.runs.unshift({
         id,
+        role,
         at,
         status: "completed",
         model: effectiveModel,
@@ -582,13 +721,18 @@ export function dreamStatus(root, config, { cacheDir, home = os.homedir(), env =
   const dir = cacheDir ?? dreamCacheDir(env);
   const state = loadDreamState(dir);
   const last = state.runs[0] ?? null;
+  const host = config.sync?.host ?? defaultHost(env);
   return {
     root,
     cacheDir: dir,
+    host,
     config: config.dream,
     schedule: launchAgentStatus({ home }),
     lastRunAt: state.lastRunAt,
     lastSucceededAt: state.lastSucceededAt,
+    lastPublishedAt: state.lastPublishedAt,
+    lastPublishedHash: state.lastPublishedHash,
+    remoteWatermarks: state.remoteWatermarks,
     recentRuns: state.runs.slice(0, 5),
     lastDigest: last ? formatDreamDigest(last) : null,
   };
@@ -620,17 +764,22 @@ export function undoDream(root, config, { cacheDir, env = process.env } = {}) {
 }
 
 export {
+  DEFAULT_LEAF_INTERVAL,
   DREAM_MARKER,
+  DREAM_REF_PREFIX,
   LAUNCH_AGENT_LABEL,
   buildDreamContext,
   buildDreamPrompts,
   checkAcPower,
+  digestContentHash,
   dreamCacheDir,
+  fetchRemoteDigests,
   harvestTranscripts,
   inOffHoursWindow,
   installLaunchAgent,
   launchAgentStatus,
   loadDreamState,
+  publishLeafDigest,
   renderLaunchAgentPlist,
   saveDreamState,
   scrubSecrets,

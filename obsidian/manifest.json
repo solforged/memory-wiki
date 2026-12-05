@@ -1,0 +1,9 @@
+{
+  "id": "fast-frontmatter-title",
+  "name": "Fast Frontmatter Title",
+  "version": "0.1.0",
+  "minAppVersion": "1.6.0",
+  "description": "High-performance frontmatter title alignment across Obsidian's UI.",
+  "author": "memory-wiki",
+  "isDesktopOnly": false
+}

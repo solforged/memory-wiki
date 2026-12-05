@@ -391,5 +391,72 @@ test("reindex picks up a concept written by hand", (t) => {
     read(root, "projects/index.md"),
     "# Project\n\n* [Backups \\[nightly\\]](backup.md) - Copies the wiki.\n",
   );
-  assert.deepEqual(reindex(root, config), [], "nothing to rewrite the second time");
+  assert.equal(reindex(root, config).length, 0, "nothing to rewrite the second time");
+});
+
+test("default-space capture blocks secrets/private leaks, normalizes source prefix, and warns on broken links/wikilinks/OS paths", (t) => {
+  const { root, config } = tempWiki(
+    t,
+    {},
+    { git: true, areas: { work: { passphrase: ["true"] } } },
+  );
+  assert.throws(
+    () =>
+      capture(root, config, {
+        by: "omp/m",
+        type: "Entity",
+        title: "Bad Secret",
+        description: "Leaks a token.",
+        body: "Use op://Private/vault/token here.",
+      }),
+    /credentials, keys, or tokens/,
+  );
+  assert.throws(
+    () =>
+      capture(root, config, {
+        by: "omp/m",
+        type: "Entity",
+        title: "Private Link",
+        description: "Links into work.",
+        body: "See [Secret](../work/concepts/x.md).",
+      }),
+    /into a private area/,
+  );
+  assert.throws(
+    () =>
+      writeNow(root, config, {
+        text: "## Focus\n\n- Token sk-proj-abcdefghijklmnopqrstuvwxyz1234",
+        now: NOW,
+      }),
+    /credentials, keys, or tokens/,
+  );
+
+  const made = capture(
+    root,
+    config,
+    {
+      by: "omp/m",
+      type: "Entity",
+      title: "Tern",
+      description: "Terminal app.",
+      sources: ["resource: memory-wiki/README.md", "/Users/ada/src/tern/README.md"],
+      body: "See [Missing](../entities/missing.md) and [[Wikilink]]. Ignore `[[inline]]`.\n",
+    },
+    { now: NOW },
+  );
+  assert.match(read(root, "entities/tern.md"), /resource: memory-wiki\/README\.md/);
+  assert.doesNotMatch(read(root, "entities/tern.md"), /"resource: /);
+  assert.equal(made.warnings.length, 3);
+  assert.ok(made.warnings.some((w) => w.includes("has no target")));
+  assert.ok(made.warnings.some((w) => w.includes("wikilink")));
+  assert.ok(made.warnings.some((w) => w.includes('starts with "/"')));
+
+  assert.throws(
+    () =>
+      deprecate(root, config, made.id, {
+        by: "omp/m",
+        supersededBy: "../work/entities/tern.md",
+      }),
+    /into a private area/,
+  );
 });

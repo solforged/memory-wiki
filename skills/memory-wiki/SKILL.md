@@ -40,18 +40,20 @@ Say so when an answer rests on a draft, unverified or stale concept. When the wi
 
 ## Write
 
-Record something when the user asks you to remember it, and record corrections and new vocabulary without asking first; the user amends the wiki by hand when they disagree. Use `wiki_capture` in omp when you have one; otherwise:
+Record something when the user asks you to remember it, and record corrections and durable new entities or vocabulary without asking first; the user amends the wiki by hand when they disagree. Leave broader cross-session synthesis and drift checks to overnight `wiki dream`. Use `wiki_capture` in omp when you have one; otherwise:
 
 ```sh
 wiki capture --type Concept --title 'Sparse bundle' \
   --description 'A macOS disk image kept as a directory of band files.' \
-  --alias sparsebundle --tag macos --source https://example.com/page \
+  --alias sparsebundle --tag macos --source memory-wiki/README.md \
   --body-file - <<'EOF'
 Body Markdown here. Link related concepts with relative links such as
 [git-guard](../entities/git-guard.md).
 EOF
 
-wiki capture --id concepts/sparse-bundle --description '…' --alias sb
+wiki capture --id concepts/sparse-bundle --description '…' --alias sparse-image
+wiki capture --type Investigation --title 'Sync latency' --stale-after 2026-12-19 \
+  --description 'Open check on Forgejo push latency.' --body '…'
 wiki deprecate concepts/old-name --superseded-by sparse-bundle.md
 wiki now --set <<'EOF'
 ## Stack
@@ -60,12 +62,16 @@ EOF
 ```
 
 - Pass `--by <producer>/<model>` when you know it; otherwise `wiki` infers the harness when possible.
-- `--description` is one sentence: it is all that a lookup returns. Put detail in the body.
-- Look the name up first, and update the concept it already has instead of adding a second one.
-- On update (`--id`), `--alias`, `--tag`, and `--source` **append** to existing lists by default (pass `--replace-lists` only when intentionally replacing them). `--body` / `--body-file` replaces the body.
-- Link related concepts in the body with relative Markdown links, such as `[git-guard](../entities/git-guard.md)`.
-- Everything you write is a draft, and drafts are recalled like verified entries but marked `draft`. Only the user verifies: never run `wiki verify` or `wiki review`, and never write `verified` or `status: stable` into a file.
-- Never record credentials, keys or tokens.
+- **Look up and read before updating:** run `wiki lookup` first so you update an existing entry instead of adding a duplicate. Always run `wiki show <id>` before passing `--body` / `--body-file` on an update (`--body` replaces the entire body; omit it when only updating `description` or lists).
+- **One canonical entry per thing:** give each tool, app, host, service, or repo one `Entity`, each term or convention one `Concept`, each top-level codebase one `Project`, and each bounded question or decision one `Investigation`. Fold sub-works, host quirks, and policy choices into the owning entry instead of minting new files.
+- **Skip transient scratchpads:** keep per-work build logs, commit SHAs, and transient PR/branch state in the repo, or set `--stale-after` on temporary checkpoints.
+- **Short recallable titles and aliases:** use the short canonical noun a prompt will actually mention, or add concise aliases. Prompt recall matches titles and aliases (not filenames); 1–2 character all-lowercase names never auto-recall, and all-caps acronyms match case-sensitively.
+- **`--description` is one sentence:** it is all that a lookup or recall returns. Put detail in the body.
+- **`--source` format:** use URLs (`https://...`), repo-relative file paths (`<repo>/<path>`, e.g. `dotfiles/hosts/README.md`, which feeds `wiki dream` drift detection), or `session:<harness>/<id>`. Never pass bare OS paths starting with `/` (OKF treats leading `/` as bundle-root-relative).
+- On update (`--id`), `--alias`, `--tag`, and `--source` **append** to existing lists by default (pass `--replace-lists` only when intentionally replacing them).
+- Link related concepts in the body with relative Markdown links, such as `[git-guard](../entities/git-guard.md)` — never `[[wikilinks]]`.
+- **Preserve verified entries:** everything you write is a `draft`, and editing a `stable` entry demotes it back to `draft` — don't edit `stable` entries for cosmetic tweaks. Only the user verifies: never run `wiki verify` or `wiki review`, and never write `verified` or `status: stable` into a file.
+- Never record credentials, keys, or tokens (default-space `wiki capture` refuses secret patterns and links into private areas).
 
 ## Private areas
 

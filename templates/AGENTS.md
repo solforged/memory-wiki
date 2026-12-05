@@ -18,10 +18,11 @@ This directory is an [Open Knowledge Format](https://github.com/open-knowledge-f
 ## Rules
 
 - Read with `wiki lookup <name>`, `wiki search <words>`, `wiki show <id>`, `wiki recent`, and `wiki now`. They report each concept's status, trust tier and staleness; say so when you rely on a draft, unverified or stale concept.
-- Write with `wiki capture`, `wiki deprecate`, or `wiki now --set`, which keep `index.md` and `log.md` current and commit atomically. Pass `--by <producer>/<model>`. Everything `wiki capture` writes is `status: draft`.
-- Only a person verifies. Never run `wiki verify` or `wiki review`, and never write `verified` or `status: stable` yourself.
-- One concept per file, named for what it defines. Put the definition in `description`, in one sentence; that sentence is what a lookup returns. Put other names it goes by in `x-memory-wiki-aliases`.
+- Write with `wiki capture`, `wiki deprecate`, or `wiki now --set`, which keep `index.md` and `log.md` current and commit atomically. Pass `--by <producer>/<model>`. Run `wiki show <id>` before passing `--body` on an update (`--body` replaces the whole body; lists append unless `--replace-lists` is passed).
+- Only a person verifies. Everything `wiki capture` writes is `status: draft`, and editing a `stable` entry demotes it back to `draft` — don't edit `stable` entries for cosmetic tweaks. Never run `wiki verify` or `wiki review`, and never write `verified` or `status: stable` yourself.
+- One canonical file per tool/host/service/repo (`Entity`), term/convention (`Concept`), top-level codebase (`Project`), or bounded question/decision (`Investigation`). Fold sub-works, host-specific config quirks, and policy decisions into the owning entry; keep scratchpads and transient PR/task state in the repo (or set `stale_after` on temporary checkpoints).
+- Use the short canonical noun a prompt will mention as `title`, put the definition in `description` (one sentence — what lookup and recall return), and list other names in `x-memory-wiki-aliases` (1–2 character all-lowercase names never auto-recall; all-caps acronyms match case-sensitively).
 - Link concepts with relative Markdown links, such as `[git-guard](../entities/git-guard.md)`. `[[wikilinks]]` are not links in OKF.
-- Record where a claim comes from in `sources`. Set `stale_after` only when a review date is known.
+- Record provenance in `sources` using URLs (`https://...`), repo-relative file paths (`<repo>/<path>`), or `session:<harness>/<id>` — never bare OS paths starting with `/`. Set `stale_after` when a review date or checkpoint expiry is known.
 - To retire a concept, run `wiki deprecate <id> --superseded-by <path>` (keeping the file with `status: deprecated`).
 - Keep keys you do not know. Do not reformat frontmatter you did not change.

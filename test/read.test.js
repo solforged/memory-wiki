@@ -185,6 +185,24 @@ test("recall returns stable and draft concepts, respects acronym case, and skips
   assert.deepEqual(ids("ci sono due file"), [], "a two-letter name needs its capitals");
   assert.deepEqual(ids("map over the array"), [], "a 3-letter all-caps acronym needs its capitals");
   assert.deepEqual(ids("use MAP for tools"), ["concepts/map"]);
+  const withShortLower = concepts(
+    tempWiki(t, {
+      "concepts/short.md": concept(
+        "type: Concept\ntitle: Short term\nx-memory-wiki-aliases: [sb, Xi]",
+      ),
+    }).root,
+    config,
+  );
+  assert.deepEqual(
+    recall(withShortLower, "mention sb here").map((file) => file.id),
+    [],
+    "1-2 char all-lowercase aliases never auto-recall",
+  );
+  assert.deepEqual(
+    recall(withShortLower, "mention Xi here").map((file) => file.id),
+    ["concepts/short"],
+    "short names with capitals match verbatim",
+  );
   assert.deepEqual(
     ids("Is a sparse bundle encrypted?", { nowText: "## Stack\n\n* **Sparse bundle**: encrypted image." }),
     [],

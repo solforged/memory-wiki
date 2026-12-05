@@ -60,11 +60,15 @@ A concept is one file. `wiki capture` writes four types, each to its own directo
 | `Project` | `projects/` | Something being built or run |
 | `Investigation` | `investigations/` | A question, what was tried and found, what is open |
 
-An optional `now.md` at the bundle root (capped at 2,000 bytes) holds the small always-on working context (stack and active focus) injected at session start. Files of any other `type` are read like these. `description` is the one sentence a lookup returns, and `x-memory-wiki-aliases` (plus legacy `x-llm-wiki-aliases`) lists other names the concept answers to. `wiki --help` lists every command.
+An optional `now.md` at the bundle root (capped at 2,000 bytes) holds the small always-on working context injected at session start. Files of any other `type` are read like these. `description` is the one sentence a lookup or recall returns, `x-memory-wiki-aliases` (plus legacy `x-llm-wiki-aliases`) lists alternate names, and `sources` cites URLs, `<repo>/<path>` files (used by `wiki dream` drift checks; avoid leading `/` OS paths), or `session:<harness>/<id>`.
+
+Prompt recall matches whole-word titles and aliases (not filenames), requires exact case for `<3`-character names and all-caps acronyms (1–2 character all-lowercase names never auto-recall), and skips entries defined as headings or bold bullets (`- **Title**: …`) in `now.md`. `wiki --help` lists every command.
 
 ## Drafts and verification
 
-Whatever an agent writes is `status: draft`, with `generated` naming the actor. A draft is found by `wiki lookup` and `wiki search` and recalled into prompts, always marked as a draft. Agents write without asking; each write is its own commit in the wiki's Git repository, so you amend one by editing the file (then `wiki index`), reverting its commit, or deprecating it. Promote drafts with `wiki verify <id>`, batch-review all pending drafts with `wiki review`, or use `/wiki verify <id>` in omp. That records a `verified` event under your `human:` actor and sets `status: stable`.
+Whatever an agent writes is `status: draft`, with `generated` naming the actor. Drafts are found by `wiki lookup` and `wiki search` and recalled into prompts, always marked as drafts. Live agents capture explicit requests, corrections, and durable new terms without asking (leaving broader synthesis and drift checks to `wiki dream`); default-space writes refuse secrets and private-area links and warn on broken links, `[[wikilinks]]`, or `/` OS source paths.
+
+Each write is its own commit in the wiki's Git repository, so you amend one by editing the file (then `wiki index`), reverting its commit, or deprecating it. Promote drafts with `wiki verify <id>`, triage pending drafts newest-first (verify or deprecate) with `wiki review`, or use `/wiki verify <id>` in omp. That records a `verified` event under your `human:` actor and sets `status: stable`.
 
 When an agent revises a verified concept it returns to draft. Its earlier verification stays in the file as history and no longer counts, as OKF §5.3 requires. To retire a concept without deleting history, use `wiki deprecate <id> --superseded-by <path>`.
 

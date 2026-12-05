@@ -3,11 +3,13 @@
 // serialized by a per-area lockfile.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   ALIASES_KEY,
   LEGACY_ALIASES_KEY,
   NOW_FILE,
+  areaOf,
   concepts,
   describe,
   fileHash,
@@ -15,12 +17,15 @@ import {
   forget,
   readNow,
   resolveAreas,
+  scan,
 } from "./bundle.js";
 import { NOW_LIMIT, TYPE_DIRS, defaultOnly } from "./config.js";
 import { append, compose, edit, flowList, quoted, split, stamp } from "./frontmatter.js";
 import { gitIn } from "./git.js";
+import { extractLinks, extractWikilinks, resolveTarget } from "./links.js";
 import { normalizeKey } from "./lookup.js";
 import { asList, isActor, localDate, timestamp } from "./okf.js";
+import { SECRET_RE, privateReference } from "./policy.js";
 
 export const ROOT_INDEX = `---
 okf_version: "0.3"
@@ -253,16 +258,106 @@ function texts(value, what) {
   return [...new Set(value.map((item) => item.trim()))];
 }
 
+function normalizeSourceResource(raw) {
+  return String(raw).trim().replace(/^resource:\s+(?!\/\/)/i, "").trim();
+}
+
 function sourcesOf(value) {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw new Error("sources must be a list");
   return value.map((item) => {
-    const source = typeof item === "string" ? { resource: item } : item;
+    const source =
+      typeof item === "string"
+        ? { resource: normalizeSourceResource(item) }
+        : item && typeof item === "object"
+          ? {
+              ...item,
+              ...(typeof item.resource === "string"
+                ? { resource: normalizeSourceResource(item.resource) }
+                : {}),
+            }
+          : item;
     if (!source || typeof source.resource !== "string" || !source.resource.trim()) {
       throw new Error("each source needs a resource (§5.1)");
     }
     return source;
   });
+}
+
+function checkDefaultLeak(root, config, text, home = os.homedir()) {
+  if (!text) return;
+  if (SECRET_RE.test(text)) {
+    throw new Error("refused: default-space entries must not contain credentials, keys, or tokens");
+  }
+  const areas = Object.keys(config.areas ?? {});
+  if (areas.length === 0) return;
+  const ref = privateReference(text, {
+    root,
+    areas,
+    mounted: [],
+    cwd: "",
+    home,
+    checkCommands: false,
+  });
+  if (ref) {
+    throw new Error(`refused: default-space entries must not reference private content (${ref})`);
+  }
+}
+
+function validateCapture(
+  root,
+  config,
+  { area, rel, title, description, body, aliases, tags, sources, env, home },
+) {
+  if (area === "default") {
+    const blob = [
+      title,
+      description,
+      body,
+      ...(aliases ?? []),
+      ...(tags ?? []),
+      ...(sources ?? []).map((s) => s.resource),
+    ]
+      .filter(Boolean)
+      .join("\n");
+    checkDefaultLeak(root, config, blob, home);
+  }
+  const warnings = [];
+  if (body) {
+    const known = new Set(scan(root, config, { areas: [area], env }).files.map((f) => f.rel));
+    known.add(rel);
+    for (const link of extractLinks(body)) {
+      const to = resolveTarget(link.target, rel);
+      if (to.kind === "outside") {
+        warnings.push(`link "${link.target}" leaves the wiki root`);
+        continue;
+      }
+      if (to.kind !== "internal") continue;
+      if (area === "default" && areaOf(to.rel, config) !== "default") {
+        throw new Error(`link "${link.target}" leads from the default space into a private area`);
+      }
+      if (to.rel !== "" && !known.has(to.rel) && !fs.existsSync(path.join(root, to.rel))) {
+        warnings.push(`link "${link.target}" has no target (${to.rel})`);
+      }
+    }
+    const wikilinks = extractWikilinks(body);
+    if (wikilinks.length > 0) {
+      warnings.push(
+        `contains wikilink ${wikilinks[0]}; OKF requires relative Markdown links such as [Title](../entities/slug.md)`,
+      );
+    }
+  }
+  for (const source of sources ?? []) {
+    if (source.resource.startsWith("/")) {
+      const to = resolveTarget(source.resource, rel);
+      if (to.kind === "internal" && !fs.existsSync(path.join(root, to.rel))) {
+        warnings.push(
+          `source "${source.resource}" starts with "/" (OKF treats leading "/" as bundle-root-relative); use "<repo>/<path>" for local repo files`,
+        );
+      }
+    }
+  }
+  return warnings;
 }
 
 function mergeStrings(existing, incoming, keyFn = (item) => item.toLowerCase()) {
@@ -324,17 +419,18 @@ function checkRevision(existingRaw, ifMatch, what) {
  */
 
 /**
- * Writes a concept as `status: draft` with `generated` set to this change. A
- * draft stays out of recall until a person verifies it, and a revised concept
- * returns to draft: its earlier verification is no longer current (§5.3).
+ * Writes a concept as `status: draft` with `generated` set to this change.
+ * Drafts participate in recall (marked as draft), and revising a verified
+ * concept returns it to draft so its earlier verification stays as history and
+ * no longer counts (§5.3).
  * @param {CaptureInput} input
- * @param {{ now?: Date, areas?: string[], preview?: boolean, ifMatch?: string, env?: NodeJS.ProcessEnv }} [options]
+ * @param {{ now?: Date, areas?: string[], preview?: boolean, ifMatch?: string, env?: NodeJS.ProcessEnv, home?: string }} [options]
  */
 export function capture(
   root,
   config,
   input,
-  { now = new Date(), areas, preview = false, ifMatch, env = process.env } = {},
+  { now = new Date(), areas, preview = false, ifMatch, env = process.env, home = os.homedir() } = {},
 ) {
   if (!isActor(input.by)) {
     throw new Error('by must be an actor: "<producer>/<version>" or "<scheme>:<id>" (§7)');
@@ -378,6 +474,18 @@ export function capture(
           : input.replaceLists
             ? sources
             : mergeSources(asList(file.fm.sources), sources);
+      const warnings = validateCapture(root, config, {
+        area,
+        rel,
+        title,
+        description,
+        body: input.body,
+        aliases,
+        tags,
+        sources,
+        env,
+        home,
+      });
       clash(root, config, area, [title, ...(finalAliases ?? [])], file.rel, env);
       const pairs = [];
       if (title) pairs.push(["title", title]);
@@ -406,6 +514,7 @@ export function capture(
         before: existingRaw,
         after: text,
         revision: fileHash(existingRaw),
+        warnings,
         entry: `**Update**: Revised [${linkText(title ?? file.title)}](${link(area, rel)}), now a draft.`,
       };
     }
@@ -432,6 +541,18 @@ export function capture(
       throw new Error(`${rel.slice(0, -3)} exists; pass its id to update it`);
     }
     checkRevision("", ifMatch, rel.slice(0, -3));
+    const warnings = validateCapture(root, config, {
+      area,
+      rel,
+      title,
+      description,
+      body: input.body,
+      aliases,
+      tags,
+      sources,
+      env,
+      home,
+    });
     clash(root, config, area, [title, ...(aliases ?? [])], null, env);
     const pairs = [
       ["type", type],
@@ -455,6 +576,7 @@ export function capture(
       before: "",
       after: text,
       revision: fileHash(""),
+      warnings,
       entry: `**Creation**: Added [${linkText(title)}](${link(area, rel)}) as a draft ${type}.`,
     };
   };
@@ -470,6 +592,7 @@ export function capture(
       before: p.before,
       after: p.after,
       revision: p.revision,
+      warnings: p.warnings,
     };
   }
 
@@ -499,7 +622,7 @@ export function capture(
       env,
     );
     const file = findConcept(concepts(root, config, { areas: [p.area], env }), root, p.id);
-    return { ...describe(file, now.getTime()), created: p.created, committed };
+    return { ...describe(file, now.getTime()), created: p.created, committed, warnings: p.warnings };
   });
 }
 
@@ -543,7 +666,16 @@ export function deprecate(
       ["status", "deprecated"],
       ["generated", stamp(by, utc(now))],
     ];
-    if (supersededBy?.trim()) pairs.push(["superseded_by", supersededBy.trim()]);
+    if (supersededBy?.trim()) {
+      const target = supersededBy.trim();
+      if (file.area === "default") {
+        const to = resolveTarget(target, file.rel);
+        if (to.kind === "internal" && areaOf(to.rel, config) !== "default") {
+          throw new Error(`superseded_by "${target}" leads from the default space into a private area`);
+        }
+      }
+      pairs.push(["superseded_by", target]);
+    }
     const after = edit(existingRaw, pairs);
     const note = supersededBy?.trim() ? ` (superseded by ${supersededBy.trim()})` : "";
     return {
@@ -609,6 +741,7 @@ export function writeNow(
     preview = false,
     ifMatch,
     env = process.env,
+    home = os.homedir(),
   },
 ) {
   const open = resolveAreas(root, config, areas ?? [area], env);
@@ -620,6 +753,7 @@ export function writeNow(
   }
   const body = String(text ?? "").trim();
   if (!body) throw new Error("now.md text is required");
+  if (area === "default") checkDefaultLeak(root, config, body, home);
   const limit = config.nowLimit ?? NOW_LIMIT;
   const bytes = Buffer.byteLength(body, "utf8");
   if (bytes > limit) {

@@ -86,8 +86,9 @@ function explainedInNow(nowText, title) {
  * Current concepts whose title or alias appears in `text` as whole words, the
  * longest name winning where names overlap. Names shorter than three characters
  * ("CI") and all-uppercase acronyms ("PRR", "MAP", "SET") match only when the
- * text carries them verbatim, capitals included. Stable and draft concepts are
- * recalled, drafts marked as such; deprecated ones are not.
+ * text carries them verbatim, capitals included; 1-2 character all-lowercase
+ * names never auto-recall. Stable and draft concepts are recalled, drafts
+ * marked as such; deprecated ones are not.
  *
  * @param {number | { limit?: number, nowText?: string }} [options]
  */
@@ -175,12 +176,12 @@ export function formatNowContext(pages, { mode = "cli" } = {}) {
   if (mode === "omp") {
     lines.push(
       "More of the memory-wiki is available on demand via the `wiki` tool (`lookup`, `search`, `show`, `recent`).",
-      "When the user corrects a term or a fact about their stack or current work, record it with `wiki_capture` (or `op: \"now\"`) without asking first; the user amends the wiki by hand if they disagree.",
+      "When the user asks to remember something, corrects a fact, or introduces a durable term, host, tool, or project, record or update it with `wiki_capture` (or `op: \"now\"`) without asking first — check `show` before replacing a body, and fold narrow details into the owning entry instead of minting new files.",
     );
   } else {
     lines.push(
       "More of the memory-wiki is available on demand via `wiki lookup <name>`, `wiki search <words>`, `wiki show <id>`, and `wiki recent`.",
-      "When the user corrects a term or a fact about their stack or current work, record it with `wiki capture` or `wiki now --set` without asking first; the user amends the wiki by hand if they disagree.",
+      "When the user asks to remember something, corrects a fact, or introduces a durable term, host, tool, or project, record or update it with `wiki capture` or `wiki now --set` without asking first — check `wiki show` before replacing a body, and fold narrow details into the owning entry instead of minting new files.",
     );
   }
   return lines.join("\n").trim();

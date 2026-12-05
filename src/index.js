@@ -93,6 +93,7 @@ export {
   search,
 } from "./lookup.js";
 export {
+  SECRET_RE,
   inputText,
   isLocalModel,
   isSafeReadOnlyWikiCommand,

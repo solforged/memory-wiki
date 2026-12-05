@@ -369,14 +369,28 @@ test("CLI prints search snippets, supports tag-only search, status, context, and
   assert.equal(hookRes.status, 0, hookRes.stderr);
   assert.match(JSON.parse(hookRes.stdout).injectSteps[0].systemMessage.systemMessage, /Active focus/);
 
-  // Auto-infers --by from ANTIGRAVITY_AGENT when omitted.
+  // Auto-infers --by from ANTIGRAVITY_AGENT when omitted and prints non-fatal capture warnings.
   const capRes = cli(
-    ["capture", "--type", "Entity", "--title", "Rex", "--description", "Terminal multiplexer."],
+    [
+      "capture",
+      "--type",
+      "Entity",
+      "--title",
+      "Rex",
+      "--description",
+      "Terminal multiplexer.",
+      "--source",
+      "/Users/ada/src/rex/README.md",
+      "--body",
+      "See [Missing](../entities/missing.md).",
+    ],
     "",
     { ANTIGRAVITY_AGENT: "1" },
   );
   assert.equal(capRes.status, 0, capRes.stderr);
   assert.match(fs.readFileSync(path.join(root, "entities/rex.md"), "utf8"), /antigravity\/cli/);
+  assert.match(capRes.stdout, /Warning: link "\.\.\/entities\/missing\.md" has no target/);
+  assert.match(capRes.stdout, /Warning: source "\/Users\/ada\/src\/rex\/README\.md" starts with "\/"/);
 
   // Hosted-agent env enforces default-only and blocks verify/review even with MEMORY_WIKI_HUMAN_CONFIRMED=1.
   const privateBlocked = cli(["lookup", "x", "--area", "work"], "", { ANTIGRAVITY_AGENT: "1" });

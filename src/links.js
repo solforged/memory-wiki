@@ -14,17 +14,10 @@ function unwrap(target) {
 
 const label = (text) => text.trim().replace(/\s+/g, " ").toLowerCase();
 
-/**
- * `[text](target)` and reference-style links (§6.1), with images. Code blocks,
- * code spans and footnotes are not links. A scanner, not a CommonMark parser:
- * link text may nest brackets one level deep.
- * @returns {{ target: string, line: number, image: boolean }[]}
- */
-export function extractLinks(markdown) {
-  const lines = markdown.split("\n");
+function stripCode(markdown) {
   const prose = [];
   let fence = null;
-  for (const line of lines) {
+  for (const line of String(markdown ?? "").split("\n")) {
     const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence) {
       if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length) fence = null;
@@ -36,6 +29,17 @@ export function extractLinks(markdown) {
       prose.push(line.replace(/(`+)(?:(?!\1).)+\1/g, (span) => " ".repeat(span.length)));
     }
   }
+  return prose;
+}
+
+/**
+ * `[text](target)` and reference-style links (§6.1), with images. Code blocks,
+ * code spans and footnotes are not links. A scanner, not a CommonMark parser:
+ * link text may nest brackets one level deep.
+ * @returns {{ target: string, line: number, image: boolean }[]}
+ */
+export function extractLinks(markdown) {
+  const prose = stripCode(markdown);
   const definitions = new Map();
   prose.forEach((line, index) => {
     const match = DEFINITION.exec(line);
@@ -56,6 +60,15 @@ export function extractLinks(markdown) {
     }
   });
   return links;
+}
+
+/** Finds `[[wikilink]]` tokens outside code fences and inline code spans. */
+export function extractWikilinks(markdown) {
+  const hits = [];
+  for (const line of stripCode(markdown)) {
+    for (const match of line.matchAll(/\[\[[^\][\n]+\]\]/g)) hits.push(match[0]);
+  }
+  return hits;
 }
 
 /**

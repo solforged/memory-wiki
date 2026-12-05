@@ -446,8 +446,10 @@ async function main() {
         },
       );
       if (flags.json || flags.preview) json(result);
-      else
+      else {
         print(`${result.created ? "Created" : "Updated"} ${result.id} as a draft: ${result.path}`);
+        for (const warning of result.warnings ?? []) print(`Warning: ${warning}`);
+      }
       return 0;
     }
     case "deprecate": {

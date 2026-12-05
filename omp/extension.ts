@@ -408,12 +408,12 @@ export default function memoryWiki(pi: ExtensionAPI) {
     name: "wiki_capture",
     label: "Wiki Capture",
     description:
-      "Record or update an entry in the user's memory-wiki (as a draft), deprecate one, or update now.md. Look a name up first. On update, aliases/tags/sources are merged unless replace_lists is set.",
+      "Record or update an entry in the user's memory-wiki (as a draft), deprecate one, or update now.md. Look up first and call wiki(op=\"show\") before replacing body. On update, aliases/tags/sources merge unless replace_lists is set. Avoid editing stable entries for cosmetic tweaks.",
     parameters: z.object({
       op: z.enum(["capture", "deprecate", "now"]).optional().describe("Default: capture."),
       id: z.string().optional().describe("Update or deprecate this entry. Omit to create one."),
       type: z.string().optional().describe(`For a new entry: ${TYPES}.`),
-      title: z.string().optional().describe("The name being defined. For a new entry."),
+      title: z.string().optional().describe("The short canonical name being defined. For a new entry."),
       description: z
         .string()
         .optional()
@@ -422,15 +422,26 @@ export default function memoryWiki(pi: ExtensionAPI) {
         .string()
         .optional()
         .describe(
-          "Markdown detail (or complete now.md text for op=now). Replaces the body on update.",
+          "Markdown detail (or complete now.md text for op=now). Replaces the body on update; read the entry with wiki(op=\"show\") first.",
         ),
-      aliases: z.array(z.string()).optional().describe("Other names it goes by."),
+      aliases: z.array(z.string()).optional().describe("Other names it goes by (1-2 char all-lowercase aliases never auto-recall)."),
       tags: z.array(z.string()).optional(),
-      sources: z.array(z.string()).optional().describe("URLs or paths this derives from."),
+      sources: z
+        .array(z.string())
+        .optional()
+        .describe("Provenance: URLs (https://...), repo-relative file paths (<repo>/<path>), or session:<harness>/<id>. Never bare /Users/... paths."),
       replace_lists: z
         .boolean()
         .optional()
         .describe("Replace aliases/tags/sources on update instead of merging."),
+      stale_after: z
+        .string()
+        .optional()
+        .describe("RFC 3339 date or date-time (e.g. 2026-12-19) when this entry or now.md should be re-checked."),
+      slug: z
+        .string()
+        .optional()
+        .describe("File slug (a-z, 0-9, -) for a new entry when title has no ASCII letters."),
       superseded_by: z.string().optional().describe("Replacement path when op=deprecate."),
       area: z
         .string()
@@ -457,6 +468,7 @@ export default function memoryWiki(pi: ExtensionAPI) {
       if (op === "now") {
         const result = wiki.writeNow(root, settings, {
           text: params.body ?? "",
+          staleAfter: params.stale_after,
           area: targetArea,
           areas,
         });
@@ -489,24 +501,6 @@ export default function memoryWiki(pi: ExtensionAPI) {
           details: { id: result.id, private: result.area !== "default" },
         };
       }
-      const preview = wiki.capture(
-        root,
-        settings,
-        {
-          id: params.id,
-          type: params.type,
-          title: params.title,
-          description: params.description,
-          body: params.body,
-          aliases: params.aliases,
-          tags: params.tags,
-          sources: params.sources,
-          replaceLists: params.replace_lists,
-          area: params.area,
-          by,
-        },
-        { areas, preview: true },
-      );
       const result = wiki.capture(
         root,
         settings,
@@ -520,16 +514,21 @@ export default function memoryWiki(pi: ExtensionAPI) {
           tags: params.tags,
           sources: params.sources,
           replaceLists: params.replace_lists,
+          staleAfter: params.stale_after,
+          slug: params.slug,
           area: params.area,
           by,
         },
-        { areas, ifMatch: preview.revision },
+        { areas },
       );
       if (result.area !== "default") touchPrivate();
-      const text = `${result.created ? "Created" : "Updated"} ${result.id} as a draft.`;
+      const warnings = result.warnings?.length
+        ? `\nWarnings:\n${result.warnings.map((warning) => `- ${warning}`).join("\n")}`
+        : "";
+      const text = `${result.created ? "Created" : "Updated"} ${result.id} as a draft.${warnings}`;
       return {
         content: [{ type: "text", text }],
-        details: { id: result.id, private: result.area !== "default" },
+        details: { id: result.id, private: result.area !== "default", warnings: result.warnings },
       };
     },
   });

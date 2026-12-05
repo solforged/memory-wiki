@@ -6,6 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { isLoopbackUrl } from "./config.js";
 
+/** Credential, token, private key, and 1Password secret URI patterns never written to the default space. */
+export const SECRET_RE =
+  /\b(?:(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{16,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AGE-SECRET-KEY-1[0-9A-Z]{20,}|op:\/\/[^\s"'`<>]+|Bearer\s+[A-Za-z0-9._-]{24,})\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i;
+
+export function scrubSecrets(text) {
+  return String(text ?? "").replace(new RegExp(SECRET_RE.source, "gi"), "[redacted]");
+}
+
 /** Flags of the `wiki` CLI that take a following argument token. */
 const VALUE_FLAGS = new Set([
   "--area",

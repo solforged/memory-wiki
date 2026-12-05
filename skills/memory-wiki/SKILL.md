@@ -16,7 +16,9 @@ The user keeps an [OKF](https://github.com/open-knowledge-format/open-knowledge-
 
 ## Read
 
-Use the `memory` tool (in Pi) or `wiki` tool (in omp) when you have one; otherwise run `wiki` through your shell tool:
+Use the `wiki` tool in omp when you have one; otherwise run `wiki` through your shell tool. Antigravity, Claude Code, and omp already inject `now.md` at session start and recall named entries automatically on each turn.
+
+In omp's bash, `wiki` runs the omp tool, not this CLI, and takes the name as a flag: `wiki lookup --query <name>`, `wiki search --query <words>`, `wiki show --query <id>`. Run `wiki --help` before the first call. Everywhere else:
 
 ```sh
 wiki lookup <name>            # exact title or alias; near names when there is none
@@ -25,6 +27,8 @@ wiki show <id>                # one concept with its text, e.g. wiki show concep
 wiki list --type Project      # also: --tag TAG --status draft --stale --limit N
 wiki recent                   # newest log.md entries
 wiki now                      # current stack and focus (now.md)
+wiki status                   # entry counts, drafts, stale count, and area states
+wiki lint                     # conformance, links, and staleness check
 ```
 
 Every result carries a status, a trust tier, and a stale mark when its review date has passed:
@@ -36,7 +40,7 @@ Say so when an answer rests on a draft, unverified or stale concept. When the wi
 
 ## Write
 
-Record something when the user asks you to remember it, and record corrections and new vocabulary without asking first; the user amends the wiki by hand when they disagree. Use `memory` (in Pi) or `wiki_capture` (in omp) when you have one; otherwise:
+Record something when the user asks you to remember it, and record corrections and new vocabulary without asking first; the user amends the wiki by hand when they disagree. Use `wiki_capture` in omp when you have one; otherwise:
 
 ```sh
 wiki capture --type Concept --title 'Sparse bundle' \

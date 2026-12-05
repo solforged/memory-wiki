@@ -14,6 +14,7 @@ import {
   concepts,
   dreamStatus,
   extractJsonObject,
+  handleAgyHook,
   harvestTranscripts,
   inOffHoursWindow,
   init,
@@ -106,9 +107,19 @@ test("harvestTranscripts parses pi/omp/agy, follows active branch, deduplicates 
 
   const ompDir = path.join(fakeHome, "omp-sessions");
   const agyDir = path.join(fakeHome, "agy-brain");
+  const hookCache = makeTempDir(t, "dream-hook-cache-");
   fs.mkdirSync(path.join(ompDir, "proj-b"), { recursive: true });
   fs.mkdirSync(path.join(agyDir, "conv-1", ".system_generated", "logs"), { recursive: true });
+  fs.mkdirSync(path.join(agyDir, "conv-excluded", ".system_generated", "logs"), { recursive: true });
   fs.mkdirSync(path.join(agyDir, "conv-self", ".system_generated", "logs"), { recursive: true });
+  handleAgyHook(
+    { hookEventName: "SessionStart", conversationId: "conv-1", cwd: "/Users/tester/src/tessera" },
+    { root, config, cacheDir: hookCache },
+  );
+  handleAgyHook(
+    { hookEventName: "SessionStart", conversationId: "conv-excluded", cwd: "/Users/tester/secret-work/app" },
+    { root, config, cacheDir: hookCache },
+  );
 
   const ts1 = "2026-11-21T10:00:00Z";
   const ts2 = "2026-11-21T10:01:00Z";
@@ -149,6 +160,12 @@ test("harvestTranscripts parses pi/omp/agy, follows active branch, deduplicates 
     ]),
   );
   fs.writeFileSync(
+    path.join(agyDir, "conv-excluded", ".system_generated", "logs", "transcript.jsonl"),
+    jsonl([
+      { type: "USER_INPUT", created_at: ts1, content: "<USER_REQUEST>\nEXCLUDED_AGY_CONTENT\n</USER_REQUEST>" },
+    ]),
+  );
+  fs.writeFileSync(
     path.join(agyDir, "conv-self", ".system_generated", "logs", "transcript.jsonl"),
     jsonl([{ type: "USER_INPUT", created_at: ts1, content: `${DREAM_MARKER}\nConsolidate wiki.` }]),
   );
@@ -160,6 +177,7 @@ test("harvestTranscripts parses pi/omp/agy, follows active branch, deduplicates 
     path.join(piDir, "proj-a", "tainted.jsonl"),
     path.join(ompDir, "proj-b", "excluded.jsonl"),
     path.join(agyDir, "conv-1", ".system_generated", "logs", "transcript.jsonl"),
+    path.join(agyDir, "conv-excluded", ".system_generated", "logs", "transcript.jsonl"),
     path.join(agyDir, "conv-self", ".system_generated", "logs", "transcript.jsonl"),
   ]) {
     fs.utimesSync(rel, fileMtime, fileMtime);
@@ -170,15 +188,16 @@ test("harvestTranscripts parses pi/omp/agy, follows active branch, deduplicates 
     root,
     config,
     {},
-    { now: nowMs, home: fakeHome, sourceDirs: { pi: [piDir, piAliasDir], omp: [ompDir], agy: [agyDir] } },
+    { now: nowMs, home: fakeHome, hookCache, sourceDirs: { pi: [piDir, piAliasDir], omp: [ompDir], agy: [agyDir] } },
   );
 
   assert.equal(result.skippedTainted, 1);
-  assert.equal(result.skippedExcluded, 1);
+  assert.equal(result.skippedExcluded, 2);
   assert.equal(result.sessions.length, 2, "clean pi (deduped) + agy");
   assert.match(result.digestText, /Sendspin streams audio/);
+  assert.match(result.digestText, /cwd=\/Users\/tester\/src\/tessera/);
   assert.match(result.digestText, /Switch Tessera tiles to use ULID keys/);
-  assert.doesNotMatch(result.digestText, /ABANDONED_BRANCH_TEXT|HIDDEN_THINKING|RAW_TOOL_NOISE|PRIVATE_SECRET|EXCLUDED_WORK|INTERMEDIATE_TOOL_STEP|ADDITIONAL_METADATA/);
+  assert.doesNotMatch(result.digestText, /ABANDONED_BRANCH_TEXT|HIDDEN_THINKING|RAW_TOOL_NOISE|PRIVATE_SECRET|EXCLUDED_WORK|EXCLUDED_AGY_CONTENT|INTERMEDIATE_TOOL_STEP|ADDITIONAL_METADATA/);
 
   const second = harvestTranscripts(
     root,

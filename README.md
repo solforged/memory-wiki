@@ -5,11 +5,9 @@ A personal wiki that agents use as long-term memory. The wiki is an [Open Knowle
 | Part | Path | Does |
 | --- | --- | --- |
 | Library, `wiki` CLI, and harness hooks | `src/`, `bin/wiki.js` | Look up, search, capture, deprecate, review/verify, `now.md`, lint, private areas, and `agy`/`claude` lifecycle hooks |
-| Agent Skill | `skills/memory-wiki/` | Shared skill for Antigravity, Pi, Claude Code, and omp |
-| omp extension | `omp/extension.ts` | `wiki` and `wiki_capture` tools, `/wiki`, prompt recall, and local-model guards |
+| Agent Skill | `skills/memory-wiki/` | Shared skill for Antigravity, Claude Code, and omp |
+| omp extension | `omp/extension.ts` | `now.md` in the cached system prompt, `wiki` and `wiki_capture` tools, `/wiki`, prompt recall, and local-model guards |
 | Tern plugin | `tern/` | Picker, entry and review blocks with Verify, recall IDs that open the entry block, lock and unlock commands, lookups for Carly |
-
-Pi integrates with `wiki` directly through `pi-mono`'s `memory` extension (`now.md` in the cached system prompt, prompt recall, `memory` tool with unconfirmed draft writes, `/memory`, and private-area guards).
 
 ## Install
 
@@ -22,11 +20,11 @@ wiki init                      # first machine only; other Macs clone your wiki 
 
 `scripts/install.js` is idempotent (supports `--dry-run`) and never auto-creates sparse bundles on a new host; instead it reports which private areas are missing so you can restore them.
 
-Pi, omp, and the Antigravity CLI discover `~/.agents/skills/memory-wiki` directly; Claude Code and the Antigravity App read it when `~/.agents/skills/` is bridged into their skill folders. The wiki is `$MEMORY_WIKI_HOME`, else `memory-wiki` under `$XDG_DATA_HOME` (`~/.local/share`).
+omp and the Antigravity CLI discover `~/.agents/skills/memory-wiki` directly; Claude Code and the Antigravity App read it when `~/.agents/skills/` is bridged into their skill folders. The wiki is `$MEMORY_WIKI_HOME`, else `memory-wiki` under `$XDG_DATA_HOME` (`~/.local/share`).
 
-### Antigravity (`agy`) hooks
+### Antigravity (`agy`) and Claude Code hooks
 
-Add a `memory-wiki` entry to `~/.gemini/config/hooks.json` so Antigravity loads `now.md` at `SessionStart`, runs deduplicated prompt recall on step 1 of each user turn (`PreInvocation`), auto-approves read-only `wiki` commands, and hard-blocks `wiki verify` and private-area access (`PreToolUse`):
+Add a `memory-wiki` entry to `~/.gemini/config/hooks.json` so Antigravity loads `now.md` at `SessionStart`, runs deduplicated prompt recall before the first model call of each user turn (`PreInvocation`, `invocationNum === 0`), auto-approves read-only `wiki` commands, and hard-blocks `wiki verify` and private-area access (`PreToolUse`):
 
 ```json
 {
@@ -39,7 +37,7 @@ Add a `memory-wiki` entry to `~/.gemini/config/hooks.json` so Antigravity loads 
     ],
     "PreToolUse": [
       {
-        "matcher": "*",
+        "matcher": "run_command|run_workflow|read_file|write_file|edit_file|view_file|write_to_file|replace_file_content|multi_replace_file_content|grep_search|find_by_name|list_dir",
         "hooks": [
           { "type": "command", "command": "~/.local/bin/wiki hook agy", "timeout": 5 }
         ]
@@ -49,7 +47,7 @@ Add a `memory-wiki` entry to `~/.gemini/config/hooks.json` so Antigravity loads 
 }
 ```
 
-Claude Code supports the same guardrails and recall with `wiki hook claude` on `SessionStart`, `UserPromptSubmit`, and `PreToolUse`.
+Claude Code supports the same guardrails, `now.md` injection (clearing the recall cache on `compact`/`clear`), and prompt recall with `wiki hook claude` on `SessionStart`, `UserPromptSubmit`, and `PreToolUse` (matcher `Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob`). When Claude Code's OS sandbox is enabled, deny reads/writes to private-area mountpoints (`personal`, `work`, `.vaults`, `.memory-wiki.local.yml`), set `MEMORY_WIKI_DEFAULT_ONLY=1` in Claude's `env`, and allow writes to `~/.local/share/memory-wiki` so `wiki capture` can commit drafts.
 
 ## What the wiki holds
 
@@ -66,7 +64,7 @@ An optional `now.md` at the bundle root (capped at 2,000 bytes) holds the small 
 
 ## Drafts and verification
 
-Whatever an agent writes is `status: draft`, with `generated` naming the actor. A draft is found by `wiki lookup` and `wiki search` and recalled into prompts, always marked as a draft. Agents write without asking; each write is its own commit in the wiki's Git repository, so you amend one by editing the file (then `wiki index`), reverting its commit, or deprecating it. Promote drafts with `wiki verify <id>`, batch-review all pending drafts with `wiki review`, or use `/memory verify <id>` in Pi / `/wiki verify <id>` in omp. That records a `verified` event under your `human:` actor and sets `status: stable`.
+Whatever an agent writes is `status: draft`, with `generated` naming the actor. A draft is found by `wiki lookup` and `wiki search` and recalled into prompts, always marked as a draft. Agents write without asking; each write is its own commit in the wiki's Git repository, so you amend one by editing the file (then `wiki index`), reverting its commit, or deprecating it. Promote drafts with `wiki verify <id>`, batch-review all pending drafts with `wiki review`, or use `/wiki verify <id>` in omp. That records a `verified` event under your `human:` actor and sets `status: stable`.
 
 When an agent revises a verified concept it returns to draft. Its earlier verification stays in the file as history and no longer counts, as OKF §5.3 requires. To retire a concept without deleting history, use `wiki deprecate <id> --superseded-by <path>`.
 
@@ -151,8 +149,8 @@ Exports encrypt to the public `age1...` recipient (no extra Touch ID prompt) and
 
 Across harnesses, private areas are open only to a model that runs on this machine (a provider listed in `local_providers` answering on loopback, with every configured auxiliary role also local in `omp`):
 
-- **Antigravity (`agy`) & Claude Code**: `PreToolUse` hooks block paths into private areas (including `..` traversals and ancestor-cwd relative paths), the wiki root while an area is unlocked, `wiki --area`, `wiki area unlock`, and `wiki verify`/`review`.
-- **Pi & omp**: enforce the same `tool_call` guards, refuse private reads/writes on hosted models, track session taint, and withhold context if a tainted session switches to a hosted model.
+- **Antigravity (`agy`) & Claude Code**: `PreToolUse` hooks block paths into private areas (including `..` traversals and ancestor-cwd relative paths), the wiki root while an area is unlocked, `wiki --area`, `wiki area unlock`, and `wiki verify`/`review`. The `wiki` CLI also enforces default-only access and blocks `verify`/`review` whenever hosted-agent environment variables (`ANTIGRAVITY_AGENT`, hosted `CLAUDECODE`) are present.
+- **omp**: enforces the same `tool_call` guards, refuses private reads/writes on hosted models, tracks session taint, and withholds context if a tainted session switches to a hosted model.
 
 These are guardrails for cooperative agents, not a sandbox:
 

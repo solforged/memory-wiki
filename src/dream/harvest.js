@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { hookCacheDir, loadHookSession } from "../hooks.js";
 import { privateReference } from "../policy.js";
 
 export const DREAM_MARKER = "<!-- memory-wiki-dream -->";
@@ -321,8 +322,9 @@ function parseClaudeSession(filePath, sinceMs, { root, areas, home }) {
   return { skip: null, source: "claude", sessionId, cwd, title, turns, maxTs };
 }
 
-function parseAgySession(filePath, sinceMs, { root, areas, home }) {
+function parseAgySession(filePath, sinceMs, { root, areas, home, hookCache }) {
   const sessionId = path.basename(path.dirname(path.dirname(path.dirname(filePath))));
+  const cwd = hookCache ? loadHookSession(hookCache, sessionId).cwd : "";
   let maxTs = 0;
   const turns = [];
   for (const line of fs.readFileSync(filePath, "utf8").split("\n")) {
@@ -339,7 +341,7 @@ function parseAgySession(filePath, sinceMs, { root, areas, home }) {
       const content = agyUserText(obj.content);
       if (!content) continue;
       if (content.includes(DREAM_MARKER)) return { skip: "self" };
-      if (areas.length > 0 && privateReference(content, { root, areas, mounted: [], cwd: "", home })) {
+      if (areas.length > 0 && privateReference(content, { root, areas, mounted: [], cwd, home })) {
         return { skip: "tainted" };
       }
       if (!Number.isFinite(ts) || ts > sinceMs) {
@@ -351,7 +353,7 @@ function parseAgySession(filePath, sinceMs, { root, areas, home }) {
       }
     }
   }
-  return { skip: null, source: "agy", sessionId, cwd: "", title: "", turns, maxTs };
+  return { skip: null, source: "agy", sessionId, cwd, title: "", turns, maxTs };
 }
 
 function formatTurn(turn) {
@@ -438,7 +440,15 @@ export function harvestTranscripts(
   root,
   config,
   state,
-  { now = Date.now(), days = null, home = os.homedir(), env = process.env, sourceDirs, host = null } = {},
+  {
+    now = Date.now(),
+    days = null,
+    home = os.homedir(),
+    env = process.env,
+    sourceDirs,
+    hookCache = hookCacheDir(env),
+    host = null,
+  } = {},
 ) {
   const areas = Object.keys(config.areas ?? {});
   const sinceMs =
@@ -468,7 +478,7 @@ export function harvestTranscripts(
     try {
       parsed =
         item.source === "agy"
-          ? parseAgySession(item.path, sinceMs, { root, areas, home })
+          ? parseAgySession(item.path, sinceMs, { root, areas, home, hookCache })
           : item.source === "claude"
             ? parseClaudeSession(item.path, sinceMs, { root, areas, home })
             : parseTreeSession(item.path, item.source, sinceMs);

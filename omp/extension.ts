@@ -6,7 +6,7 @@ import fs from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import type { WikiFile } from "../src/bundle.js";
 import * as wiki from "../src/index.js";
-import { inputText, isLocalModel, privateReference, runsVerify } from "../src/policy.js";
+import { isLocalModel, privateReference, runsVerify, toolGuardText } from "../src/policy.js";
 import { type RecallEntry, renderRecall } from "./recall.ts";
 
 type Model = ExtensionContext["model"];
@@ -158,27 +158,40 @@ export default function memoryWiki(pi: ExtensionAPI) {
     }
   });
 
-  // --- Recall -------------------------------------------------------------
+  // --- Context & Recall ---------------------------------------------------
 
   pi.on("before_agent_start", (event, ctx) => {
-    if (event.reason !== "prompt" || ctx.agent.kind === "sub" || !exists()) return;
+    if (ctx.agent.kind === "sub" || !exists()) return;
     const settings = config();
-    // Only auto-recall private areas when every role is local AND this session unlocked one.
+    // Only auto-recall or inject private now.md when every role is local AND this session unlocked one.
     const areas =
       allLocal(ctx) && unlockedHere.size > 0 ? ["default", ...unlockedHere] : ["default"];
-    const nowText = wiki
-      .readNow(root, settings, { areas })
-      .map((page) => page.text)
-      .join("\n");
+    const nowPages = wiki.readNow(root, settings, { areas });
+    if (nowPages.some((page) => page.area !== "default")) touchPrivate();
+    const nowSection = wiki.formatNowContext(nowPages, { mode: "omp" });
+    const systemPrompt = nowSection
+      ? Array.isArray(event.systemPrompt)
+        ? [...event.systemPrompt, nowSection]
+        : `${event.systemPrompt}\n\n${nowSection}`
+      : undefined;
+
+    if (event.reason !== "prompt") {
+      return systemPrompt ? { systemPrompt } : undefined;
+    }
+
+    const nowText = nowPages.map((page) => page.text).join("\n");
     const fresh = wiki
       .recall(wiki.concepts(root, settings, { areas }), event.prompt, { nowText })
       .map((file) => wiki.describe(file))
       .filter((info) => recalled.get(info.id) !== info.revision);
-    if (fresh.length === 0) return;
+    if (fresh.length === 0) {
+      return systemPrompt ? { systemPrompt } : undefined;
+    }
     for (const info of fresh) recalled.set(info.id, info.revision);
     const isPrivate = fresh.some((info) => info.area !== "default");
     if (isPrivate) touchPrivate();
     return {
+      ...(systemPrompt ? { systemPrompt } : {}),
       message: {
         customType: RECALL,
         content: wiki.formatRecall(fresh),
@@ -208,9 +221,9 @@ export default function memoryWiki(pi: ExtensionAPI) {
 
   pi.on("tool_call", (event, ctx) => {
     if (event.toolName === "wiki" || event.toolName === "wiki_capture") return; // they apply the rule themselves
-    const text = inputText(event.input);
+    const { text, checkCommands } = toolGuardText(event.toolName, event.input);
     try {
-      if (event.toolName === "bash" && runsVerify(text)) {
+      if (checkCommands && runsVerify(text)) {
         return {
           block: true,
           reason: "Only the user verifies wiki entries. Give them the id to run /wiki verify <id>.",
@@ -227,6 +240,7 @@ export default function memoryWiki(pi: ExtensionAPI) {
         areas: Object.keys(settings.areas),
         mounted,
         cwd: ctx.cwd,
+        checkCommands,
       });
       if (!reference) return;
       if (allLocal(ctx)) {

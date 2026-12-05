@@ -140,6 +140,52 @@ export function formatRecall(infos) {
   return `Wiki entries for names in this prompt:\n${lines.join("\n")}`;
 }
 
+/** Compact one-line Markdown summary of recalled entries for harness UI display. */
+export function formatRecallMarkdown(infos) {
+  const items = infos.map((info) => {
+    const marks = [info.type];
+    if (info.status === "draft") marks.push("draft");
+    if (info.stale) marks.push("stale");
+    return `**${info.title}** (${marks.join(", ")})`;
+  });
+  return `*Wiki recall:* ${items.join(" · ")}`;
+}
+
+/**
+ * Formats `now.md` pages for injection into a harness system prompt or session
+ * start. Omits date-flipping staleness labels so midnight rollovers do not
+ * invalidate the prompt cache.
+ * @param {import("./bundle.js").NowPage[]} pages
+ * @param {{ mode?: "cli" | "omp" }} [options]
+ */
+export function formatNowContext(pages, { mode = "cli" } = {}) {
+  if (pages.length === 0) return "";
+  const lines = [];
+  for (const page of pages) {
+    lines.push(
+      `Current context from the user's memory-wiki (${page.ref}), in their words. Live evidence and the user's instructions take precedence:`,
+      "",
+      page.text,
+      "",
+    );
+    if (page.truncated) {
+      lines.push(`${page.ref} is over its ${page.limit}-byte limit and was cut off here.`, "");
+    }
+  }
+  if (mode === "omp") {
+    lines.push(
+      "More of the memory-wiki is available on demand via the `wiki` tool (`lookup`, `search`, `show`, `recent`).",
+      "When the user corrects a term or a fact about their stack or current work, record it with `wiki_capture` (or `op: \"now\"`) without asking first; the user amends the wiki by hand if they disagree.",
+    );
+  } else {
+    lines.push(
+      "More of the memory-wiki is available on demand via `wiki lookup <name>`, `wiki search <words>`, `wiki show <id>`, and `wiki recent`.",
+      "When the user corrects a term or a fact about their stack or current work, record it with `wiki capture` or `wiki now --set` without asking first; the user amends the wiki by hand if they disagree.",
+    );
+  }
+  return lines.join("\n").trim();
+}
+
 function tokens(text) {
   const norm = normalizeKey(text);
   return norm ? norm.split(" ") : [];

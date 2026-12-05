@@ -28,6 +28,9 @@ export {
   VAULT_DIR,
   defaultHost,
   defaultOnly,
+  isAgentEnv,
+  isHostedAgentEnv,
+  isLoopbackUrl,
   loadConfig,
   wikiRoot,
 } from "./config.js";
@@ -77,16 +80,25 @@ export {
   syncLaunchAgentStatus,
   uninstallSyncLaunchAgent,
 } from "./git-sync.js";
-export { handleAgyHook, handleClaudeHook, hookCacheDir } from "./hooks.js";
+export { handleAgyHook, handleClaudeHook, hookCacheDir, loadHookSession } from "./hooks.js";
 export { init } from "./init.js";
 export { lint } from "./lint.js";
-export { formatRecall, lookup, normalizeKey, recall, search } from "./lookup.js";
+export {
+  formatNowContext,
+  formatRecall,
+  formatRecallMarkdown,
+  lookup,
+  normalizeKey,
+  recall,
+  search,
+} from "./lookup.js";
 export {
   inputText,
   isLocalModel,
   isSafeReadOnlyWikiCommand,
   privateReference,
   runsVerify,
+  toolGuardText,
   wikiInvocations,
 } from "./policy.js";
 export { conceptLinks } from "./links.js";

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { handleAgyHook, handleClaudeHook } from "../src/hooks.js";
+import { handleAgyHook, handleClaudeHook, loadHookSession } from "../src/hooks.js";
 import { NOW, concept, tempWiki, write } from "./helpers.js";
 
 const BIN = fileURLToPath(new URL("../bin/wiki.js", import.meta.url));
@@ -28,36 +28,44 @@ test("agy hooks inject now.md at SessionStart, recall once per turn with revisio
   t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
   const opts = { root, config, cacheDir, now: NOW.getTime(), home: "/Users/ada" };
 
-  // SessionStart injects now.md without date-flipping staleness wording.
-  const start = handleAgyHook({ hookEventName: "SessionStart", conversationId: "c1" }, opts);
+  // SessionStart injects now.md without date-flipping staleness wording and records cwd.
+  const start = handleAgyHook(
+    { hookEventName: "SessionStart", conversationId: "c1", cwd: "/Users/ada/src/clio" },
+    opts,
+  );
   const startText = start.injectSteps[0].systemMessage.systemMessage;
   assert.match(startText, /Hyperion.*Mac Studio/);
   assert.doesNotMatch(startText, /stale|refresh/);
+  assert.equal(loadHookSession(cacheDir, "c1").cwd, "/Users/ada/src/clio");
 
-  // PreInvocation ignores tool-loop steps (invocationNum > 1).
+  // PreInvocation ignores tool-loop follow-up steps (invocationNum > 0).
   assert.deepEqual(
     handleAgyHook(
-      { hookEventName: "PreInvocation", conversationId: "c1", invocationNum: 2, lastUserInput: "PRR?" },
+      { hookEventName: "PreInvocation", conversationId: "c1", invocationNum: 1, lastUserInput: "PRR?" },
       opts,
     ),
     {},
   );
 
-  // Step 1 recalls PRR, skips Hyperion (already in now.md), and dedupes on repeat.
+  // Initial model step (invocationNum === 0) recalls PRR with compact user_markdown, skips Hyperion, and dedupes.
   const first = handleAgyHook(
     {
       hookEventName: "PreInvocation",
       conversationId: "c1",
-      invocationNum: 1,
+      invocationNum: 0,
       lastUserInput: "Run PRR on Hyperion",
     },
     opts,
   );
   assert.match(first.injectSteps[0].systemMessage.systemMessage, /PRR.*Production readiness review/);
   assert.doesNotMatch(first.injectSteps[0].systemMessage.systemMessage, /Main workstation/);
+  assert.equal(
+    first.injectSteps[0].systemMessage.metadata.user_markdown,
+    "*Wiki recall:* **PRR** (Concept)",
+  );
   assert.deepEqual(
     handleAgyHook(
-      { hookEventName: "PreInvocation", conversationId: "c1", invocationNum: 1, lastUserInput: "PRR again" },
+      { hookEventName: "PreInvocation", conversationId: "c1", invocationNum: 0, lastUserInput: "PRR again" },
       opts,
     ),
     {},
@@ -71,7 +79,7 @@ test("agy hooks inject now.md at SessionStart, recall once per turn with revisio
     concept("type: Concept\ntitle: PRR\ndescription: Launch readiness gate."),
   );
   const refreshed = handleAgyHook(
-    { hookEventName: "PreInvocation", conversationId: "c1", invocationNum: 1, lastUserInput: "PRR?" },
+    { hookEventName: "PreInvocation", conversationId: "c1", invocationNum: 0, lastUserInput: "PRR?" },
     opts,
   );
   assert.match(refreshed.injectSteps[0].systemMessage.systemMessage, /Launch readiness gate/);
@@ -152,6 +160,37 @@ test("agy hooks inject now.md at SessionStart, recall once per turn with revisio
     ).decision,
     "deny",
   );
+  // Multi-edit Edits arrays mentioning private paths or CLI commands on public files are allowed.
+  assert.deepEqual(
+    handleAgyHook(
+      {
+        hookEventName: "PreToolUse",
+        toolCall: {
+          name: "edit_file",
+          args: {
+            Path: "/Users/ada/src/dotfiles/README.md",
+            Edits: [{ Target: "old", Replacement: `Block ${root}/.vaults and ${root}/.memory-wiki.local.yml` }],
+          },
+        },
+      },
+      opts,
+    ),
+    { decision: "ask" },
+  );
+  // Non-shell tools mentioning wiki verify/area commands in queries are not falsely blocked.
+  assert.deepEqual(
+    handleAgyHook(
+      {
+        hookEventName: "PreToolUse",
+        toolCall: {
+          name: "search_web",
+          args: { query: "wiki verify memory-wiki area unlock work" },
+        },
+      },
+      opts,
+    ),
+    { decision: "ask" },
+  );
   assert.equal(
     handleAgyHook(
       {
@@ -170,10 +209,13 @@ test("agy hooks inject now.md at SessionStart, recall once per turn with revisio
   );
 });
 
-test("claude hooks mirror guardrails and prompt recall", (t) => {
+test("claude hooks mirror guardrails, prompt recall, pass-through, and compaction reset", (t) => {
   const { root, config } = tempWiki(
     t,
-    { "concepts/prr.md": concept("type: Concept\ntitle: PRR\ndescription: Launch gate.") },
+    {
+      "now.md": '---\nstale_after: "2026-12-01"\n---\n\n* Active focus.\n',
+      "concepts/prr.md": concept("type: Concept\ntitle: PRR\ndescription: Launch gate."),
+    },
     { areas: { work: { passphrase: ["true"] } } },
   );
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "memory-wiki-claude-cache-"));
@@ -192,6 +234,28 @@ test("claude hooks mirror guardrails and prompt recall", (t) => {
     ),
     {},
   );
+  // Resume keeps prior recall dedup; compact and clear reset it so entries re-recall.
+  handleClaudeHook({ hook_event_name: "SessionStart", session_id: "s1", source: "resume" }, opts);
+  assert.deepEqual(
+    handleClaudeHook(
+      { hook_event_name: "UserPromptSubmit", session_id: "s1", prompt: "Check PRR after resume" },
+      opts,
+    ),
+    {},
+  );
+  const compacted = handleClaudeHook(
+    { hook_event_name: "SessionStart", session_id: "s1", source: "compact" },
+    opts,
+  );
+  assert.match(compacted.hookSpecificOutput.additionalContext, /Active focus/);
+  assert.match(
+    handleClaudeHook(
+      { hook_event_name: "UserPromptSubmit", session_id: "s1", prompt: "Check PRR after compact" },
+      opts,
+    ).hookSpecificOutput.additionalContext,
+    /PRR.*Launch gate/,
+  );
+
   assert.equal(
     handleClaudeHook(
       {
@@ -213,6 +277,55 @@ test("claude hooks mirror guardrails and prompt recall", (t) => {
       opts,
     ).hookSpecificOutput.permissionDecision,
     "allow",
+  );
+  // Neutral tools return {} (pass-through) rather than forcing a permission prompt.
+  assert.deepEqual(
+    handleClaudeHook(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "git status" },
+      },
+      opts,
+    ),
+    {},
+  );
+  // MultiEdit edits body and Grep pattern do not trip private-path or verify guards.
+  assert.deepEqual(
+    handleClaudeHook(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "MultiEdit",
+        tool_input: {
+          file_path: "/Users/ada/src/dotfiles/settings.json",
+          edits: [{ old_string: "a", new_string: `${root}/work` }],
+        },
+      },
+      opts,
+    ),
+    {},
+  );
+  assert.deepEqual(
+    handleClaudeHook(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "Grep",
+        tool_input: { pattern: "wiki verify", path: "/Users/ada/src/memory-wiki" },
+      },
+      opts,
+    ),
+    {},
+  );
+  assert.equal(
+    handleClaudeHook(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "Grep",
+        tool_input: { pattern: "secret", path: `${root}/work` },
+      },
+      opts,
+    ).hookSpecificOutput.permissionDecision,
+    "deny",
   );
 });
 
@@ -264,4 +377,23 @@ test("CLI prints search snippets, supports tag-only search, status, context, and
   );
   assert.equal(capRes.status, 0, capRes.stderr);
   assert.match(fs.readFileSync(path.join(root, "entities/rex.md"), "utf8"), /antigravity\/cli/);
+
+  // Hosted-agent env enforces default-only and blocks verify/review even with MEMORY_WIKI_HUMAN_CONFIRMED=1.
+  const privateBlocked = cli(["lookup", "x", "--area", "work"], "", { ANTIGRAVITY_AGENT: "1" });
+  assert.equal(privateBlocked.status, 1);
+  assert.match(privateBlocked.stderr, /MEMORY_WIKI_DEFAULT_ONLY/);
+
+  const verifyBlocked = cli(["verify", "entities/rex"], "", {
+    ANTIGRAVITY_AGENT: "1",
+    MEMORY_WIKI_HUMAN_CONFIRMED: "1",
+  });
+  assert.equal(verifyBlocked.status, 1);
+  assert.match(verifyBlocked.stderr, /cannot run inside an agent session/);
+
+  const deprecateRes = cli(["deprecate", "entities/rex"], "", {
+    CLAUDECODE: "1",
+    MEMORY_WIKI_HUMAN_CONFIRMED: "1",
+  });
+  assert.equal(deprecateRes.status, 0, deprecateRes.stderr);
+  assert.match(fs.readFileSync(path.join(root, "entities/rex.md"), "utf8"), /claude-code\/cli/);
 });

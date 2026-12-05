@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { defaultOnly, isAgentEnv, isHostedAgentEnv } from "../src/config.js";
 import {
   inputText,
   isLocalModel,
   isSafeReadOnlyWikiCommand,
   privateReference,
   runsVerify,
+  toolGuardText,
 } from "../src/policy.js";
 
 const PROVIDERS = ["llama.cpp", "lm-studio", "ollama", "local"];
@@ -202,4 +204,45 @@ test("isSafeReadOnlyWikiCommand accepts only single read-only default-space call
   assert.equal(isSafeReadOnlyWikiCommand("wiki lookup x && echo hi"), false);
   assert.equal(isSafeReadOnlyWikiCommand("wiki lookup $(whoami)"), false);
   assert.equal(isSafeReadOnlyWikiCommand("wiki verify concepts/a"), false);
+});
+
+test("toolGuardText enables command checks only for shell tools and strips edit/search bodies", () => {
+  assert.equal(toolGuardText("run_command", { CommandLine: "wiki verify a" }).checkCommands, true);
+  assert.equal(toolGuardText("Bash", { command: "wiki verify a" }).checkCommands, true);
+  assert.equal(toolGuardText("eval", { code: "wiki verify a" }).checkCommands, true);
+  assert.equal(toolGuardText("read_file", { Path: "/tmp/x" }).checkCommands, false);
+
+  const multi = toolGuardText("edit_file", {
+    Path: "/tmp/README.md",
+    Edits: [{ Target: "old", Replacement: "~/.local/share/memory-wiki/.vaults" }],
+  });
+  assert.equal(multi.checkCommands, false);
+  assert.equal(multi.text, "/tmp/README.md");
+
+  const grep = toolGuardText("Grep", { pattern: "wiki verify", path: "/tmp/repo" });
+  assert.equal(grep.checkCommands, false);
+  assert.equal(grep.text, "/tmp/repo");
+
+  const ompWrite = toolGuardText("write", { path: "/tmp/README.md", content: "~/.local/share/memory-wiki/work" });
+  assert.equal(ompWrite.checkCommands, false);
+  assert.equal(ompWrite.text, "/tmp/README.md");
+});
+
+test("defaultOnly and hosted-agent environment detection enforce CLI-level guards", () => {
+  assert.equal(defaultOnly({}), false);
+  assert.equal(defaultOnly({ MEMORY_WIKI_DEFAULT_ONLY: "1" }), true);
+  assert.equal(defaultOnly({ ANTIGRAVITY_AGENT: "1" }), true);
+  assert.equal(defaultOnly({ CLAUDECODE: "1" }), true);
+  assert.equal(
+    defaultOnly({ CLAUDECODE: "1", ANTHROPIC_BASE_URL: "http://127.0.0.1:8080" }),
+    false,
+    "loopback local proxy allows private areas unless MEMORY_WIKI_DEFAULT_ONLY is set",
+  );
+  assert.equal(
+    defaultOnly({ CLAUDECODE: "1", ANTHROPIC_BASE_URL: "https://api.anthropic.com" }),
+    true,
+  );
+  assert.equal(isHostedAgentEnv({ OMP_PROFILE: "private" }), false);
+  assert.equal(isAgentEnv({ OMP_PROFILE: "private" }), true);
+  assert.equal(isAgentEnv({}), false);
 });

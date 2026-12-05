@@ -451,10 +451,11 @@ async function main() {
       return 0;
     }
     case "deprecate": {
-      // A person who confirmed outside a terminal (the Tern plugin) acts as themselves.
+      // A person who confirmed outside a terminal (the Tern plugin) acts as themselves;
+      // ignore MEMORY_WIKI_HUMAN_CONFIRMED inside agent shells so agents cannot forge human: attribution.
+      const humanConfirmed = process.env.MEMORY_WIKI_HUMAN_CONFIRMED === "1" && !wiki.isAgentEnv();
       const by =
-        flags.by?.trim() ||
-        (process.env.MEMORY_WIKI_HUMAN_CONFIRMED === "1" ? config.human : inferActor(flags.by));
+        flags.by?.trim() || (humanConfirmed ? config.human : inferActor(flags.by));
       if (!by) throw new UsageError("deprecate needs --by <producer>/<version> or <scheme>:<id>");
       const result = wiki.deprecate(root, config, text(), {
         by,
@@ -468,6 +469,9 @@ async function main() {
       return 0;
     }
     case "verify": {
+      if (wiki.isAgentEnv()) {
+        throw new Error("verify records a person's review and cannot run inside an agent session");
+      }
       const verifyAreas = flags.area ?? (wiki.defaultOnly() ? ["default"] : ["all"]);
       const file = wiki.findConcept(wiki.concepts(root, config, { areas: verifyAreas }), root, text());
       if (!file) throw new Error(`no concept "${text()}"`);
@@ -493,6 +497,9 @@ async function main() {
       return 0;
     }
     case "review": {
+      if (wiki.isAgentEnv()) {
+        throw new Error("review records a person's review and cannot run inside an agent session");
+      }
       if (!process.stdin.isTTY || !process.stdout.isTTY) {
         throw new Error("review records a person's review, so it needs a terminal");
       }

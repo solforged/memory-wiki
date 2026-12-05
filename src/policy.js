@@ -4,8 +4,7 @@
 // by any process of the same user.
 import os from "node:os";
 import path from "node:path";
-
-const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i;
+import { isLoopbackUrl } from "./config.js";
 
 /** Flags of the `wiki` CLI that take a following argument token. */
 const VALUE_FLAGS = new Set([
@@ -61,11 +60,7 @@ export function isLocalModel(model, providers) {
   if (!model || !providers.includes(model.provider)) return false;
   if (model.provider === "local") return true; // omp's on-device catalog has no server
   if (/(^|[-:])cloud$/.test(model.id ?? "")) return false; // Ollama serves these from its cloud
-  try {
-    return LOOPBACK.test(new URL(model.baseUrl).hostname);
-  } catch {
-    return false;
-  }
+  return isLoopbackUrl(model.baseUrl);
 }
 
 /** Every string inside a tool call's input, one per line. */
@@ -78,6 +73,74 @@ export function inputText(input) {
   };
   visit(input);
   return parts.join("\n");
+}
+
+const SHELL_TOOLS = new Set([
+  "run_command",
+  "Bash",
+  "bash",
+  "eval",
+  "run_workflow",
+  "PowerShell",
+]);
+const FILE_EDIT_TOOLS = new Set([
+  "write_file",
+  "edit_file",
+  "write_to_file",
+  "replace_file_content",
+  "multi_replace_file_content",
+  "Write",
+  "Edit",
+  "MultiEdit",
+  "NotebookEdit",
+  "write",
+]);
+const FILE_BODY_KEYS = new Set([
+  "Content",
+  "Target",
+  "Replacement",
+  "Edits",
+  "CodeContent",
+  "TargetContent",
+  "ReplacementContent",
+  "ReplacementChunks",
+  "content",
+  "old_string",
+  "new_string",
+  "new_source",
+  "edits",
+  "old_text",
+  "new_text",
+  "oldText",
+  "newText",
+]);
+const SEARCH_TOOLS = new Set(["Grep", "grep", "grep_search"]);
+const SEARCH_BODY_KEYS = new Set(["pattern", "Query"]);
+
+/**
+ * Extracts the guard-relevant text from a tool call's arguments and whether
+ * CLI command checks (`runsVerify`, `wikiInvocations`) apply. Only shell/code
+ * execution tools run command checks; file-edit and search tools strip body
+ * and query fields so editing or grepping docs does not trip path guards.
+ */
+export function toolGuardText(toolName, args) {
+  if (SHELL_TOOLS.has(toolName)) {
+    return { text: inputText(args), checkCommands: true };
+  }
+  if (!args || typeof args !== "object") {
+    return { text: inputText(args), checkCommands: false };
+  }
+  const skip = FILE_EDIT_TOOLS.has(toolName)
+    ? FILE_BODY_KEYS
+    : SEARCH_TOOLS.has(toolName)
+      ? SEARCH_BODY_KEYS
+      : null;
+  if (!skip) return { text: inputText(args), checkCommands: false };
+  const filtered = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (!skip.has(key)) filtered[key] = value;
+  }
+  return { text: inputText(filtered), checkCommands: false };
 }
 
 /** Splits a shell line into command segments and quoted/unquoted argv tokens. */

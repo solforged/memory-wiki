@@ -8,8 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { concepts, describe, isMounted, readNow } from "./bundle.js";
 import { loadConfig, wikiRoot } from "./config.js";
-import { formatRecall, recall } from "./lookup.js";
-import { inputText, isSafeReadOnlyWikiCommand, privateReference, runsVerify } from "./policy.js";
+import { formatNowContext, formatRecall, formatRecallMarkdown, recall } from "./lookup.js";
+import { isSafeReadOnlyWikiCommand, privateReference, runsVerify, toolGuardText } from "./policy.js";
 
 const STATE_TTL_MS = 7 * 24 * 60 * 60_000;
 
@@ -21,23 +21,34 @@ function safeId(value) {
   return String(value || "default").replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 96);
 }
 
-function loadSeen(cacheDir, id) {
+export function loadHookSession(cacheDir, id) {
   const file = path.join(cacheDir, `${safeId(id)}.json`);
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    return { file, recalled: parsed?.recalled && typeof parsed.recalled === "object" ? parsed.recalled : {} };
+    return {
+      file,
+      recalled: parsed?.recalled && typeof parsed.recalled === "object" ? parsed.recalled : {},
+      cwd: typeof parsed?.cwd === "string" ? parsed.cwd : "",
+    };
   } catch {
-    return { file, recalled: {} };
+    return { file, recalled: {}, cwd: "" };
   }
 }
 
-function saveSeen(cacheDir, file, recalled, now = Date.now()) {
+function saveHookSession(cacheDir, file, state, now = Date.now()) {
   try {
     fs.mkdirSync(cacheDir, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ recalled, updatedAt: now }));
+    const payload = {
+      recalled: state.recalled ?? {},
+      ...(state.cwd ? { cwd: state.cwd } : {}),
+      updatedAt: now,
+    };
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(payload));
+    fs.renameSync(tmp, file);
     for (const entry of fs.readdirSync(cacheDir)) {
       const abs = path.join(cacheDir, entry);
-      if (abs === file) continue;
+      if (abs === file || entry.includes(".tmp-")) continue;
       try {
         if (now - fs.statSync(abs).mtimeMs > STATE_TTL_MS) fs.rmSync(abs, { force: true });
       } catch {
@@ -49,72 +60,33 @@ function saveSeen(cacheDir, file, recalled, now = Date.now()) {
   }
 }
 
-function formatNowStart(pages) {
-  if (pages.length === 0) return "";
-  const lines = [];
-  for (const page of pages) {
-    lines.push(
-      `Current context from the user's memory-wiki (${page.ref}), in their words. Live evidence and the user's instructions take precedence:`,
-      "",
-      page.text,
-      "",
-    );
-    // Keep staleness out of the injected context so midnight rollovers never invalidate the prompt cache.
-    if (page.truncated) {
-      lines.push(`${page.ref} is over its ${page.limit}-byte limit and was cut off here.`, "");
-    }
-  }
-  lines.push(
-    "More of the memory-wiki is available on demand via `wiki lookup <name>`, `wiki search <words>`, `wiki show <id>`, and `wiki recent`.",
-    "When the user corrects a term or a fact about their stack or current work, record it with `wiki capture` or `wiki now --set` without asking first; the user amends the wiki by hand if they disagree.",
-  );
-  return lines.join("\n").trim();
+function recordSessionCwd(cacheDir, sessionId, cwd, now) {
+  if (!cwd?.trim()) return;
+  const state = loadHookSession(cacheDir, sessionId);
+  if (state.cwd === cwd) return;
+  saveHookSession(cacheDir, state.file, { ...state, cwd }, now);
 }
 
-function recallForPrompt(root, config, prompt, sessionId, cacheDir, now, env) {
-  if (!prompt?.trim() || !fs.existsSync(root)) return "";
+function clearRecalled(cacheDir, sessionId, now, cwd = "") {
+  const state = loadHookSession(cacheDir, sessionId);
+  saveHookSession(cacheDir, state.file, { recalled: {}, cwd: cwd || state.cwd }, now);
+}
+
+function recallForPrompt(root, config, prompt, sessionId, cacheDir, now, env, cwd = "") {
+  if (!prompt?.trim() || !fs.existsSync(root)) return null;
   const nowPages = readNow(root, config, { areas: ["default"], now, env });
   const nowText = nowPages.map((page) => page.text).join("\n");
   const files = concepts(root, config, { areas: ["default"], env });
   const hits = recall(files, prompt, { nowText });
-  if (hits.length === 0) return "";
-  const { file: stateFile, recalled } = loadSeen(cacheDir, sessionId);
+  if (hits.length === 0) return null;
+  const state = loadHookSession(cacheDir, sessionId);
   const fresh = hits
     .map((entry) => describe(entry, now))
-    .filter((info) => recalled[info.id] !== info.revision);
-  if (fresh.length === 0) return "";
-  for (const info of fresh) recalled[info.id] = info.revision;
-  saveSeen(cacheDir, stateFile, recalled, now);
-  return formatRecall(fresh);
-}
-
-const FILE_EDIT_TOOLS = new Set([
-  "write_file",
-  "edit_file",
-  "Write",
-  "Edit",
-  "MultiEdit",
-  "NotebookEdit",
-]);
-const FILE_BODY_KEYS = new Set([
-  "Content",
-  "Target",
-  "Replacement",
-  "content",
-  "old_string",
-  "new_string",
-  "new_source",
-]);
-
-function toolGuardText(toolName, args) {
-  if (!FILE_EDIT_TOOLS.has(toolName) || !args || typeof args !== "object") {
-    return { text: inputText(args), checkCommands: true };
-  }
-  const filtered = {};
-  for (const [key, value] of Object.entries(args)) {
-    if (!FILE_BODY_KEYS.has(key)) filtered[key] = value;
-  }
-  return { text: inputText(filtered), checkCommands: false };
+    .filter((info) => state.recalled[info.id] !== info.revision);
+  if (fresh.length === 0) return null;
+  for (const info of fresh) state.recalled[info.id] = info.revision;
+  saveHookSession(cacheDir, state.file, { recalled: state.recalled, cwd: cwd || state.cwd }, now);
+  return { text: formatRecall(fresh), markdown: formatRecallMarkdown(fresh) };
 }
 
 function checkToolGuard(root, config, toolName, args, cwd, home) {
@@ -143,28 +115,49 @@ export function handleAgyHook(payload, options = {}) {
   const cacheDir = options.cacheDir ?? hookCacheDir(env);
   const now = options.now ?? Date.now();
   const event = payload?.hookEventName ?? "";
+  const sessionCwd =
+    (typeof payload?.cwd === "string" && payload.cwd.trim()) ||
+    (Array.isArray(payload?.workspacePaths) && typeof payload.workspacePaths[0] === "string" ? payload.workspacePaths[0].trim() : "") ||
+    "";
 
   if (event === "SessionStart") {
+    if (payload?.conversationId && sessionCwd) {
+      recordSessionCwd(cacheDir, payload.conversationId, sessionCwd, now);
+    }
     if (!exists) return {};
-    const text = formatNowStart(readNow(root, config, { areas: ["default"], now, env }));
+    const text = formatNowContext(readNow(root, config, { areas: ["default"], now, env }));
     if (!text) return {};
     return { injectSteps: [{ systemMessage: { systemMessage: text } }] };
   }
 
   if (event === "PreInvocation") {
-    // PreInvocation fires before every model step in a tool loop; recall only on step 1 of each user turn.
-    if (payload?.invocationNum !== 1) return {};
-    const text = recallForPrompt(
+    // PreInvocation invocationNum is 0-indexed per user turn; recall once before the first model call.
+    if (payload?.invocationNum !== 0) return {};
+    const sessionId = payload?.conversationId || "agy";
+    if (payload?.conversationId && sessionCwd) {
+      recordSessionCwd(cacheDir, sessionId, sessionCwd, now);
+    }
+    const recalled = recallForPrompt(
       root,
       config,
       payload?.lastUserInput,
-      payload?.conversationId || "agy",
+      sessionId,
       cacheDir,
       now,
       env,
+      sessionCwd,
     );
-    if (!text) return {};
-    return { injectSteps: [{ systemMessage: { systemMessage: text } }] };
+    if (!recalled) return {};
+    return {
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: recalled.text,
+            metadata: { user_markdown: recalled.markdown },
+          },
+        },
+      ],
+    };
   }
 
   if (event === "PreToolUse") {
@@ -197,14 +190,18 @@ export function handleClaudeHook(payload, options = {}) {
   const event = payload?.hook_event_name ?? "";
 
   if (event === "SessionStart") {
+    const sessionId = payload?.session_id || "claude";
+    if (payload?.source === "compact" || payload?.source === "clear") {
+      clearRecalled(cacheDir, sessionId, now, payload?.cwd || "");
+    }
     if (!exists) return {};
-    const text = formatNowStart(readNow(root, config, { areas: ["default"], now, env }));
+    const text = formatNowContext(readNow(root, config, { areas: ["default"], now, env }));
     if (!text) return {};
     return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } };
   }
 
   if (event === "UserPromptSubmit") {
-    const text = recallForPrompt(
+    const recalled = recallForPrompt(
       root,
       config,
       payload?.prompt,
@@ -212,9 +209,10 @@ export function handleClaudeHook(payload, options = {}) {
       cacheDir,
       now,
       env,
+      payload?.cwd || "",
     );
-    if (!text) return {};
-    return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } };
+    if (!recalled) return {};
+    return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: recalled.text } };
   }
 
   if (event === "PreToolUse") {
@@ -240,7 +238,8 @@ export function handleClaudeHook(payload, options = {}) {
         },
       };
     }
-    return { decision: "ask" };
+    // Empty object defers to Claude Code's normal permission and sandbox rules.
+    return {};
   }
 
   return {};

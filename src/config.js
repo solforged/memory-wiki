@@ -33,10 +33,40 @@ export function wikiRoot(env = process.env) {
   return path.join(env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "memory-wiki");
 }
 
+const LOOPBACK_HOST = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i;
+
+/** True when `url` parses to a loopback hostname. */
+export function isLoopbackUrl(url) {
+  if (typeof url !== "string" || !url.trim()) return false;
+  try {
+    return LOOPBACK_HOST.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** True when running inside a hosted-only agent harness environment. */
+export function isHostedAgentEnv(env = process.env) {
+  if (env.ANTIGRAVITY_AGENT) return true;
+  if (env.CLAUDECODE && !isLoopbackUrl(env.ANTHROPIC_BASE_URL)) return true;
+  return false;
+}
+
+/** True when running inside any agent harness shell. */
+export function isAgentEnv(env = process.env) {
+  return Boolean(
+    env.ANTIGRAVITY_AGENT ||
+    env.CLAUDECODE ||
+    env.PI_CODING_AGENT_DIR ||
+    env.OMP_PROFILE,
+  );
+}
+
 /** True when the environment forbids private areas regardless of CLI flags. */
 export function defaultOnly(env = process.env) {
   const flag = env.MEMORY_WIKI_DEFAULT_ONLY?.trim().toLowerCase();
-  return flag === "1" || flag === "true";
+  if (flag === "1" || flag === "true") return true;
+  return isHostedAgentEnv(env);
 }
 
 /** Short normalized host label used for `<host>.bundle.age` sync files. */

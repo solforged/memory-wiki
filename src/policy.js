@@ -394,6 +394,7 @@ export function isSafeReadOnlyWikiCommand(command) {
   const [call] = calls;
   if (call.areas.some((area) => area !== "default")) return false;
   if (call.subcommand === "dream" || call.subcommand === "sync") {
+    if (call.raw.some((tok) => tok === "--pull" || tok.startsWith("--pull="))) return false;
     return (
       (call.positionals[1] === "status" && call.positionals.length === 2) ||
       (call.positionals[1] === "schedule" &&

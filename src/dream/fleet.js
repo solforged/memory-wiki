@@ -10,6 +10,8 @@ import { DEFAULT_LOOKBACK_DAYS, countSubstantiveTurns, scrubSecrets } from "./ha
 
 export const DREAM_REF_PREFIX = "refs/dream/hosts/";
 export const DREAM_DIGEST_FILE = "digest.json";
+export const DREAM_PRIMARY_REF = "refs/dream/primary";
+export const DREAM_PRIMARY_FILE = "last-run.json";
 
 const gitEnv = (env) => ({ ...env, MEMORY_WIKI_DEFAULT_ONLY: "1", GIT_TERMINAL_PROMPT: "0" });
 
@@ -60,6 +62,31 @@ function sanitizeSessions(host, sessions, maxChars) {
 export const digestContentHash = (host, sessions) =>
   createHash("sha256").update(JSON.stringify({ version: 1, host, sessions })).digest("hex");
 
+function pushOrphanJson(root, { remote, ref, filename, payload, message, env }) {
+  gitOrThrow(root, ["remote", "get-url", remote], { env, label: `remote "${remote}"` });
+  const blobSha = gitOrThrow(root, ["hash-object", "-w", "--stdin"], {
+    env,
+    input: `${JSON.stringify(payload, null, 2)}\n`,
+  }).trim();
+  const treeSha = gitOrThrow(root, ["mktree"], {
+    env,
+    input: `100644 blob ${blobSha}\t${filename}\n`,
+  }).trim();
+  const commit = spawnSync("git", [...gitIn(root), "commit-tree", treeSha, "-m", message], {
+    encoding: "utf8",
+    env: gitEnv(env),
+  });
+  if (commit.status !== 0) {
+    throw new Error(`git commit-tree failed: ${(commit.stderr || commit.stdout).trim()}`);
+  }
+  const commitSha = commit.stdout.trim();
+  gitOrThrow(root, ["push", "--quiet", "--force", remote, `${commitSha}:${ref}`], {
+    env,
+    label: `push ${remote} ${ref}`,
+  });
+  return commitSha;
+}
+
 /** Publishes a scrubbed rolling transcript digest as an orphan commit on `refs/dream/hosts/<host>`. */
 export function publishLeafDigest(
   root,
@@ -79,17 +106,73 @@ export function publishLeafDigest(
   const payload = { version: 1, host, generatedAt: now.toISOString(), sessions: bounded };
   if (dryRun) return { status: "dry-run", pushed: false, payload, ...base };
 
-  gitOrThrow(root, ["remote", "get-url", remote], { env, label: `remote "${remote}"` });
-  const blobSha = gitOrThrow(root, ["hash-object", "-w", "--stdin"], { env, input: `${JSON.stringify(payload, null, 2)}\n` }).trim();
-  const treeSha = gitOrThrow(root, ["mktree"], { env, input: `100644 blob ${blobSha}\t${DREAM_DIGEST_FILE}\n` }).trim();
-  const commit = spawnSync("git", [...gitIn(root), "commit-tree", treeSha, "-m", `wiki: dream digest (${host})`], {
+  const commitSha = pushOrphanJson(root, {
+    remote,
+    ref,
+    filename: DREAM_DIGEST_FILE,
+    payload,
+    message: `wiki: dream digest (${host})`,
+    env,
+  });
+  return { status: "published", pushed: true, commit: commitSha, ...base };
+}
+
+/** Publishes the primary host's latest dream run summary to `refs/dream/primary` so leaves can inspect it. */
+export function publishPrimaryDigest(root, { remote = "origin", host, run, env = process.env } = {}) {
+  if (!run || typeof run !== "object") throw new Error("primary dream run summary is required");
+  const payload = {
+    version: 1,
+    host: String(host || "primary"),
+    id: run.id ?? null,
+    at: run.at ?? null,
+    status: run.status ?? "completed",
+    model: run.model ?? null,
+    summary: scrubSecrets(run.summary ?? ""),
+    commits: run.commits ?? [],
+    digest: scrubSecrets(run.digest ?? ""),
+  };
+  const commit = pushOrphanJson(root, {
+    remote,
+    ref: DREAM_PRIMARY_REF,
+    filename: DREAM_PRIMARY_FILE,
+    payload,
+    message: `wiki: dream summary (${payload.host})`,
+    env,
+  });
+  return { ref: DREAM_PRIMARY_REF, commit, payload };
+}
+
+const primaryLocalRef = (remote) => `refs/dream-remote/${remote}/primary`;
+
+/** Reads the cached primary dream summary fetched into `refs/dream-remote/<remote>/primary` (zero network). */
+export function readPrimaryDigest(root, { remote = "origin", env = process.env } = {}) {
+  const res = spawnSync("git", ["-C", root, "show", `${primaryLocalRef(remote)}:${DREAM_PRIMARY_FILE}`], {
     encoding: "utf8",
     env: gitEnv(env),
   });
-  if (commit.status !== 0) throw new Error(`git commit-tree failed: ${(commit.stderr || commit.stdout).trim()}`);
-  const commitSha = commit.stdout.trim();
-  gitOrThrow(root, ["push", "--quiet", "--force", remote, `${commitSha}:${ref}`], { env, label: `push ${remote} ${ref}` });
-  return { status: "published", pushed: true, commit: commitSha, ...base };
+  if (res.status !== 0 || !res.stdout.trim()) return null;
+  try {
+    const parsed = JSON.parse(res.stdout);
+    return parsed && typeof parsed === "object" && typeof parsed.digest === "string" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fetches `refs/dream/primary` from `remote` into local cache and returns the parsed summary, or null if absent. */
+export function fetchPrimaryDigest(root, { remote = "origin", env = process.env } = {}) {
+  const check = spawnSync("git", ["-C", root, "remote", "get-url", remote], {
+    encoding: "utf8",
+    env: gitEnv(env),
+  });
+  if (check.status !== 0) return null;
+  const res = spawnSync(
+    "git",
+    ["-C", root, "fetch", "--quiet", remote, `+${DREAM_PRIMARY_REF}:${primaryLocalRef(remote)}`],
+    { encoding: "utf8", env: gitEnv(env) },
+  );
+  if (res.status !== 0) return null;
+  return readPrimaryDigest(root, { remote, env });
 }
 
 /** Fetches peer `refs/dream/hosts/*` digests and returns unseen turns per peer host. */

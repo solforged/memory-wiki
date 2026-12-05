@@ -193,7 +193,11 @@ export function buildDreamContext(
   staleFiles.forEach((f) => enqueue(f, "stale"));
   files.filter((f) => lintRels.has(f.rel)).forEach((f) => enqueue(f, "lint"));
   if (harvest.digestText) recall(files, harvest.digestText, { limit: 12 }).forEach((f) => enqueue(f, "mentioned"));
-  orphanFiles.slice(0, MAX_ORPHAN_PRELOADS).forEach((f) => enqueue(f, "orphan"));
+  if (orphanFiles.length > 0) {
+    const offset = ((state.runs?.length ?? 0) * MAX_ORPHAN_PRELOADS) % orphanFiles.length;
+    const rotated = [...orphanFiles.slice(offset), ...orphanFiles.slice(0, offset)];
+    rotated.slice(0, MAX_ORPHAN_PRELOADS).forEach((f) => enqueue(f, "orphan"));
+  }
 
   const preloaded = [];
   let chars = 0;
@@ -239,20 +243,22 @@ You are the overnight consolidation ("dream") pass for an OKF v0.3 memory-wiki.
 Output ONLY a single valid JSON object matching the schema below. No prose outside JSON.
 
 Rules:
-1. Durability over volume. Capture only knowledge useful across future sessions:
+1. Durability and granularity over volume. Capture only knowledge useful across future sessions:
    - User corrections ("X actually means Y", "we switched from A to B").
-   - Personal jargon, hosts, tools, repos, or projects missing from the wiki.
-   - Concluded investigations (question, tried, findings, open items) -> type "Investigation".
+   - Missing canonical entries for tools, apps, hosts, services, repos (Entity), domain terms/conventions (Concept), top-level ongoing codebases/initiatives (Project), or concluded/bounded questions & decision records (Investigation).
    - Missing aliases for lexical prompt recall, missing relative Markdown cross-links, or real source/transcript drift.
-   NEVER capture one-off debugging chatter, transient PR/task state, secrets/tokens/keys, private-area info, or generic textbook facts.
+   - One canonical file per tool/host/repo or top-level project: fold sub-works, host-specific config quirks, and policy decisions into the owning entry instead of minting narrow files.
+   - NEVER capture per-work scratchpads, commit-SHA logs, one-off debugging chatter, transient PR/task state, secrets/tokens/keys, private-area info, or generic textbook facts.
 2. OKF v0.3 conventions:
-   - type: Concept | Entity | Project | Investigation.
+   - type: Concept (term/idea/convention) | Entity (person/team/host/service/tool/app/repo) | Project (top-level codebase/initiative) | Investigation (bounded question/eval/decision record).
+   - title & aliases: use the short canonical noun a prompt will mention, or add short recall aliases (note: 1-2 character all-lowercase names never auto-recall; all-caps acronyms match case-sensitively).
    - description: ONE concise sentence (what lookup and recall show).
    - Link concepts with relative Markdown links like [Tern](../entities/tern.md), NEVER [[wikilinks]]. Only link to IDs in the manifest or created in this plan.
-   - Cite provenance in sources (e.g. "session:omp/<id>", "session:claude/<id>", or repo path).
-   - Updating body replaces it completely; preserve accurate existing bullets.
+   - Entries marked [ORPHAN] have no inbound links; when updating a preloaded parent or hub draft, weave in relative Markdown links to relevant orphans instead of editing the orphan alone.
+   - Cite provenance in sources as URLs ("https://..."), repo-relative file paths ("<repo>/<path>", e.g. "dotfiles/hosts/README.md" — never leading "/" OS paths), or "session:<harness>/<id>".
+   - Updating body replaces it completely: ONLY set "body" for entries shown in "## Pre-loaded concepts" (or entries with an empty body), preserving accurate existing bullets. For manifest-only entries, set "body": null and only update metadata fields.
 3. Stability:
-   - Updating a "stable" entry demotes it to "draft". Only touch "stable" entries for genuine factual drift or contradictions, not cosmetic tweaks.
+   - Updating a "stable" entry demotes it to "draft". Only touch "stable" entries for genuine factual drift or contradictions, not cosmetic tweaks or orphan-link hygiene.
 4. Budget:
    - Total creates + updates + deprecations <= ${maxWrites}. Prefer updating existing entries over creating duplicates. Return empty arrays if nothing durable warrants writing.
 5. now.md:

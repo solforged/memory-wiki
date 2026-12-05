@@ -66,6 +66,7 @@ Maintain
   dream [run|status|undo|schedule]
                        off-hours default-space consolidation (standalone, primary, or leaf digest push)
       run:      [--now] [--dry-run] [--force] [--days N] [--role ROLE] [--remote NAME] [--model ID] [--thinking LVL]
+      status:   [--pull] [--remote NAME]  (leaf: --pull fetches primary's last dream digest)
       schedule: [status|install|uninstall] [--role ROLE] [--interval SEC]  (macOS launchd LaunchAgent)
   sync [run|status|schedule]
                        sync the default-space Git repository with a remote (e.g. tailnet Forgejo)
@@ -577,7 +578,10 @@ async function main() {
       const effectiveRole = roleOverride ?? config.dream.role;
       const effectiveRemote = flags.remote?.trim() || config.dream.remote;
       if (sub === "status") {
-        const info = wiki.dreamStatus(root, config);
+        const info = wiki.dreamStatus(root, config, {
+          pull: Boolean(flags.pull),
+          remote: effectiveRemote,
+        });
         if (flags.json) json(info);
         else {
           const sched = info.schedule.loaded ? "loaded" : info.schedule.installed ? "installed (not loaded)" : "not installed";
@@ -599,13 +603,21 @@ async function main() {
             lines.push(`Model:    ${info.config.model}${info.config.thinking ? ` (thinking: ${info.config.thinking})` : ""}`);
           }
           lines.push(`Last run: ${info.lastRunAt ?? "never"}`);
+          if (info.config.role === "leaf") {
+            lines.push(
+              info.primaryRun
+                ? `Primary:  ${info.primaryRun.host} (${info.primaryRun.at ?? "unknown"})`
+                : `Primary:  not cached locally (run: wiki dream status --pull)`,
+            );
+          }
           const peers = Object.entries(info.remoteWatermarks ?? {});
           if (peers.length > 0) {
             lines.push(
               `Peers:    ${peers.map(([peer, ts]) => `${peer} (${new Date(ts).toISOString()})`).join(", ")}`,
             );
           }
-          if (info.lastDigest && info.config.role !== "leaf") lines.push("", info.lastDigest.trimEnd());
+          const digest = info.config.role === "leaf" ? info.primaryDigest : info.lastDigest;
+          if (digest) lines.push("", digest.trimEnd());
           print(lines.join("\n"));
         }
         return 0;

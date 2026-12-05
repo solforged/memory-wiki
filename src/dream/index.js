@@ -16,7 +16,16 @@ import { timestamp } from "../okf.js";
 import { privateReference } from "../policy.js";
 import { capture, deprecate, reindex, writeNow } from "../write.js";
 import { buildDreamContext, buildDreamPrompts } from "./context.js";
-import { DREAM_REF_PREFIX, digestContentHash, fetchRemoteDigests, publishLeafDigest } from "./fleet.js";
+import {
+  DREAM_PRIMARY_REF,
+  DREAM_REF_PREFIX,
+  digestContentHash,
+  fetchPrimaryDigest,
+  fetchRemoteDigests,
+  publishLeafDigest,
+  publishPrimaryDigest,
+  readPrimaryDigest,
+} from "./fleet.js";
 import {
   DEFAULT_LOOKBACK_DAYS,
   DREAM_MARKER,
@@ -325,10 +334,20 @@ function applyPlan(root, config, plan, context, { by, now, dryRun, home, env }) 
     }
   }
 
+  const preloadedIds = new Set((context.preloaded ?? []).map((p) => p.id));
+
   for (const item of plan.updates) {
     const file = findConcept(concepts(root, config, { areas: ["default"], env }), root, item.id);
     if (!file || file.area !== "default") {
       rejected.push({ kind: "update", target: item.id, reason: "concept not found in default space" });
+      continue;
+    }
+    if (item.body !== undefined && file.body.trim() && !preloadedIds.has(file.id)) {
+      rejected.push({
+        kind: "update",
+        target: file.id,
+        reason: "blocked: cannot replace body of non-preloaded concept",
+      });
       continue;
     }
     const blob = [item.title, item.description, item.body, ...(item.aliases ?? []), ...(item.tags ?? []), ...(item.sources ?? [])]
@@ -534,6 +553,11 @@ export async function runDream(
         if (pub.pushed) {
           state.lastPublishedAt = at;
           state.lastPublishedHash = pub.contentHash;
+          try {
+            fetchPrimaryDigest(root, { remote, env: safeEnv });
+          } catch {
+            // primary summary ref is optional and never fails leaf publish
+          }
         }
         saveDreamState(dir, state);
       }
@@ -688,6 +712,17 @@ export async function runDream(
     };
     result.digest = formatDreamDigest(result);
 
+    if (!dryRun && role === "primary") {
+      try {
+        publishPrimaryDigest(root, { remote, host, run: result, env: safeEnv });
+      } catch (error) {
+        if (!result.postSyncError) {
+          result.postSyncError = `primary digest ref: ${error.message}`;
+          result.digest = formatDreamDigest(result);
+        }
+      }
+    }
+
     if (!dryRun) {
       state.runs.unshift({
         id,
@@ -717,11 +752,22 @@ export async function runDream(
   }
 }
 
-export function dreamStatus(root, config, { cacheDir, home = os.homedir(), env = process.env } = {}) {
+export function dreamStatus(
+  root,
+  config,
+  { cacheDir, home = os.homedir(), env = process.env, pull = false, remote } = {},
+) {
   const dir = cacheDir ?? dreamCacheDir(env);
   const state = loadDreamState(dir);
   const last = state.runs[0] ?? null;
   const host = config.sync?.host ?? defaultHost(env);
+  const effectiveRemote = remote ?? config.dream.remote ?? "origin";
+  let primaryRun = null;
+  if (config.dream.role === "leaf") {
+    primaryRun = pull
+      ? fetchPrimaryDigest(root, { remote: effectiveRemote, env })
+      : readPrimaryDigest(root, { remote: effectiveRemote, env });
+  }
   return {
     root,
     cacheDir: dir,
@@ -735,6 +781,8 @@ export function dreamStatus(root, config, { cacheDir, home = os.homedir(), env =
     remoteWatermarks: state.remoteWatermarks,
     recentRuns: state.runs.slice(0, 5),
     lastDigest: last ? formatDreamDigest(last) : null,
+    primaryRun,
+    primaryDigest: primaryRun?.digest ?? null,
   };
 }
 
@@ -766,6 +814,7 @@ export function undoDream(root, config, { cacheDir, env = process.env } = {}) {
 export {
   DEFAULT_LEAF_INTERVAL,
   DREAM_MARKER,
+  DREAM_PRIMARY_REF,
   DREAM_REF_PREFIX,
   LAUNCH_AGENT_LABEL,
   buildDreamContext,
@@ -773,6 +822,7 @@ export {
   checkAcPower,
   digestContentHash,
   dreamCacheDir,
+  fetchPrimaryDigest,
   fetchRemoteDigests,
   harvestTranscripts,
   inOffHoursWindow,
@@ -780,6 +830,8 @@ export {
   launchAgentStatus,
   loadDreamState,
   publishLeafDigest,
+  publishPrimaryDigest,
+  readPrimaryDigest,
   renderLaunchAgentPlist,
   saveDreamState,
   scrubSecrets,

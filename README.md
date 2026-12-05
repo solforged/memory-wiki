@@ -181,7 +181,7 @@ An agent that can click a block's buttons can therefore verify too, as can an ag
 ```sh
 wiki dream --dry-run --days 7   # preview consolidation over the past week without writing
 wiki dream --now                # run immediately outside the 02:00–06:00 AC-power window
-wiki dream status               # role, last run digest, peer watermarks, and launchd state
+wiki dream status [--pull]      # role, last run digest (leaf: --pull fetches primary's summary), watermarks, launchd
 wiki dream undo                 # git-revert the most recent dream batch
 wiki dream schedule install     # install macOS launchd agent (03:15 & 05:00 local, or hourly for leaf)
 ```
@@ -194,7 +194,9 @@ dream:
   primary: sigil
 ```
 
-Leaf hosts push a single rolling orphan commit containing a scrubbed `digest.json` to `refs/dream/hosts/<host>` without touching `HEAD`, `main`, or Obsidian clients; the primary dreamer tracks per-host turn timestamps so each Mac's sessions are consolidated once. Override defaults per host in `.memory-wiki.local.yml` (`dream.role`, `dream.remote`, `dream.model`, `dream.thinking`, `dream.window`, `dream.slots`, `dream.exclude_paths`, `dream.repo_roots`, `dream.max_writes`; host name comes from `sync.host` or hostname).
+Leaf hosts push a single rolling orphan commit containing a scrubbed `digest.json` to `refs/dream/hosts/<host>` without touching `HEAD`, `main`, or Obsidian clients. The primary dreamer tracks per-host turn timestamps so each Mac's sessions consolidate once, and pushes its latest summary to `refs/dream/primary` for leaves to read with `wiki dream status` (fetched on leaf pushes or via `--pull`).
+
+Override defaults per host in `.memory-wiki.local.yml` (`dream.role`, `dream.remote`, `dream.model`, `dream.thinking`, `dream.window`, `dream.slots`, `dream.exclude_paths`, `dream.repo_roots`, `dream.max_writes`; host name comes from `sync.host` or hostname).
 
 ## Develop
 

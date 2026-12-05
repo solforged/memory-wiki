@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   DREAM_MARKER,
+  DREAM_PRIMARY_REF,
   DREAM_REF_PREFIX,
   LOCAL_CONFIG_FILE,
   buildDreamContext,
@@ -749,12 +750,25 @@ test("fleet dreaming: leaf pushes orphan digest ref without touching main, prima
   assert.equal(dream1.status, "completed");
   assert.equal(dream1.pushed, true);
   assert.equal(dream1.postSyncError, null);
+  assert.equal(
+    run("git", ["-C", remoteDir, "for-each-ref", "--format=%(refname)", DREAM_PRIMARY_REF]).trim(),
+    DREAM_PRIMARY_REF,
+    "primary publishes its latest run summary to refs/dream/primary",
+  );
   assert.equal(seenPrompts.length, 1);
   assert.match(seenPrompts[0], /hyperion:claude\/h-claude-1/);
   assert.match(seenPrompts[0], /Hyperion switched wiki sync to Forgejo deploy keys/);
   assert.match(seenPrompts[0], /sigil:omp\/s-omp-1/);
   assert.match(seenPrompts[0], /Sigil runs as the primary nightly wiki dreamer/);
   assert.equal(loadDreamState(primary.cacheDir).remoteWatermarks.hyperion, Date.parse(t2));
+
+  // Leaf has no cached primary summary before pulling, and --pull fetches refs/dream/primary.
+  assert.equal(dreamStatus(leaf.root, leafConfig, { cacheDir: leaf.cacheDir }).primaryRun, null);
+  const pulledStatus = dreamStatus(leaf.root, leafConfig, { cacheDir: leaf.cacheDir, pull: true });
+  assert.equal(pulledStatus.primaryRun.host, "sigil");
+  assert.match(pulledStatus.primaryDigest, /concepts\/fleet-dreaming/);
+  // Subsequent status reads from local cache without network.
+  assert.match(dreamStatus(leaf.root, leafConfig, { cacheDir: leaf.cacheDir }).primaryDigest, /concepts\/fleet-dreaming/);
 
   // Verify primary pushed the new concept to remote main (leaf can pull it once clean).
   fs.rmSync(path.join(leaf.root, "untracked-note.tmp"));
@@ -817,4 +831,62 @@ test("fleet dreaming: leaf pushes orphan digest ref without touching main, prima
   assert.match(prompt3, /Added Aster as a second leaf host/);
   assert.doesNotMatch(prompt3, /Hyperion switched wiki sync to Forgejo deploy keys/);
   assert.equal(loadDreamState(primary.cacheDir).remoteWatermarks.hyperion, Date.parse(t3));
+});
+
+test("dream blocks body replacement on non-preloaded concepts and rotates orphan preloads across runs", async (t) => {
+  // Create 20 orphan entries with bodies so later ones are not preloaded (MAX_PRELOADS = 14, MAX_ORPHAN_PRELOADS = 4).
+  const initial = { "index.md": '---\nokf_version: "0.3"\ntitle: Orphan Test\n---\n' };
+  for (let i = 1; i <= 20; i++) {
+    const pad = String(i).padStart(2, "0");
+    initial[`concepts/item-${pad}.md`] = concept(
+      `type: Concept\ntitle: Item ${pad}\ndescription: Entry ${pad}.`,
+      `Original durable bullet for item ${pad}.\n`,
+    );
+  }
+  const { root, config } = tempWiki(t, initial, { git: true });
+  config.dream.repoRoots = [];
+
+  const emptyHarvest = { sessions: [], digestText: "", substantiveTurns: 0, totalUserTurns: 0 };
+  const ctxRun0 = buildDreamContext(root, config, emptyHarvest, { runs: [] }, { now: NOW.getTime(), force: true });
+  const ctxRun1 = buildDreamContext(root, config, emptyHarvest, { runs: [{ id: "r1" }] }, { now: NOW.getTime(), force: true });
+  assert.deepEqual(
+    ctxRun0.preloaded.map((p) => p.id),
+    ["concepts/item-01", "concepts/item-02", "concepts/item-03", "concepts/item-04"],
+  );
+  assert.deepEqual(
+    ctxRun1.preloaded.map((p) => p.id),
+    ["concepts/item-05", "concepts/item-06", "concepts/item-07", "concepts/item-08"],
+    "orphan preloads rotate across runs",
+  );
+
+  const cacheDir = makeTempDir(t, "dream-body-guard-");
+  const res = await runDream(root, config, {
+    now: NOW,
+    bypassGuards: true,
+    force: true,
+    cacheDir,
+    sourceDirs: { pi: [], omp: [], claude: [], agy: [] },
+    invokeModel: async () =>
+      JSON.stringify({
+        summary: "Test body guard.",
+        creates: [],
+        updates: [
+          // item-20 is NOT preloaded -> body replacement blocked, metadata-only update allowed.
+          { id: "concepts/item-20", reason: "Clobber attempt", body: "Wiped body." },
+          { id: "concepts/item-19", reason: "Metadata-only", aliases: ["nineteen"] },
+          // item-01 IS preloaded -> body replacement allowed.
+          { id: "concepts/item-01", reason: "Preloaded update", body: "Updated preloaded body." },
+        ],
+        deprecations: [],
+        now: null,
+      }),
+  });
+  assert.equal(res.status, "completed");
+  assert.equal(res.rejected.length, 1);
+  assert.equal(res.rejected[0].target, "concepts/item-20");
+  assert.match(res.rejected[0].reason, /non-preloaded/);
+  assert.match(read(root, "concepts/item-20.md"), /Original durable bullet for item 20/);
+  assert.match(read(root, "concepts/item-19.md"), /x-memory-wiki-aliases: \[nineteen\]/);
+  assert.match(read(root, "concepts/item-19.md"), /Original durable bullet for item 19/);
+  assert.match(read(root, "concepts/item-01.md"), /Updated preloaded body/);
 });

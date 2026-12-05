@@ -246,10 +246,10 @@ test("search uses word boundaries for short terms, supports multiple tags, and d
   );
 });
 
-test("describe and formatSummary surface status, tier, staleness, superseded_by, and revision", (t) => {
+test("describe and formatSummary surface status, tier, staleness, superseded_by, generated, and revision", (t) => {
   const { root, config } = tempWiki(t, {
     "concepts/a.md": concept(
-      'type: Concept\ntitle: A\nstatus: deprecated\nsuperseded_by: b.md\nstale_after: "2026-01-01"\nverified: { by: "human:ada", at: "2026-01-01" }',
+      'type: Concept\ntitle: A\nstatus: deprecated\nsuperseded_by: b.md\nstale_after: "2026-01-01"\ngenerated: { by: "omp/test", at: "2026-01-01T00:00:00Z" }\nverified: { by: "human:ada", at: "2026-01-01" }',
     ),
   });
   const info = describe(concepts(root, config)[0], NOW.getTime());
@@ -257,6 +257,8 @@ test("describe and formatSummary surface status, tier, staleness, superseded_by,
   assert.equal(info.tier, "human-reviewed");
   assert.equal(info.stale, true);
   assert.equal(info.superseded_by, "b.md");
+  assert.equal(info.generated_by, "omp/test");
+  assert.equal(info.generated_at, "2026-01-01T00:00:00Z");
   assert.match(info.revision, /^[0-9a-f]{16}$/);
   assert.match(formatSummary(info), /superseded_by: b\.md/);
 });

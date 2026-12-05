@@ -341,6 +341,8 @@ export function describe(file, now = Date.now()) {
     revision: recallRevision(file),
   };
   if (file.supersededBy) info.superseded_by = file.supersededBy;
+  if (present(file.fm.generated?.by)) info.generated_by = String(file.fm.generated.by);
+  if (present(file.fm.generated?.at)) info.generated_at = String(file.fm.generated.at);
   return info;
 }
 

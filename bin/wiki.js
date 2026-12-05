@@ -507,20 +507,32 @@ async function main() {
         throw new Error("review records a person's review, so it needs a terminal");
       }
       const reviewAreas = flags.area ?? ["default"];
+      const updatedMs = (file) => {
+        const ts = Date.parse(file.fm.generated?.at ?? "");
+        if (Number.isFinite(ts)) return ts;
+        try {
+          return fs.statSync(file.abs).mtimeMs;
+        } catch {
+          return 0;
+        }
+      };
       const drafts = wiki
         .concepts(root, config, { areas: reviewAreas })
-        .filter((file) => file.status.status === "draft");
+        .filter((file) => file.status.status === "draft")
+        .sort((a, b) => updatedMs(b) - updatedMs(a) || a.title.localeCompare(b.title));
       if (drafts.length === 0) {
         print("No drafts awaiting verification.");
         return 0;
       }
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
       let verifiedCount = 0;
+      let deprecatedCount = 0;
       try {
         for (let i = 0; i < drafts.length; i++) {
           const file = drafts[i];
+          const at = file.fm.generated?.at ? ` at ${file.fm.generated.at}` : "";
           print(`\n[${i + 1}/${drafts.length}] ${wiki.formatSummary(describe(file))}`);
-          print(`  written by ${file.fm.generated?.by ?? "unknown"}`);
+          print(`  written by ${file.fm.generated?.by ?? "unknown"}${at}`);
           const dir = file.area === "default" ? root : `${root}/${file.area}`;
           const relInArea = file.area === "default" ? file.rel : file.rel.slice(file.area.length + 1);
           const diff = spawnSync("git", ["-C", dir, "log", "-n", "1", "-p", "--", relInArea], {
@@ -533,7 +545,7 @@ async function main() {
             print(`\n${fs.readFileSync(file.abs, "utf8").trimEnd()}\n`);
           }
           const answer = (
-            await rl.question(`Verify as ${config.human}? [v]erify / [s]kip / [q]uit: `)
+            await rl.question(`Review as ${config.human}? [v]erify / [d]eprecate / [s]kip / [q]uit: `)
           )
             .trim()
             .toLowerCase();
@@ -542,12 +554,26 @@ async function main() {
             const result = wiki.verify(root, config, file.id, { areas: [file.area] });
             print(`Verified ${result.id}: ${result.status}, ${result.tier}`);
             verifiedCount++;
+          } else if (answer === "d" || answer === "deprecate") {
+            const supersededBy = (
+              await rl.question("Superseded by (relative path, Enter for none): ")
+            ).trim();
+            const result = wiki.deprecate(root, config, file.id, {
+              by: config.human,
+              supersededBy: supersededBy || undefined,
+              areas: [file.area],
+            });
+            print(
+              `Deprecated ${result.id}${result.superseded_by ? ` (superseded by ${result.superseded_by})` : ""}`,
+            );
+            deprecatedCount++;
           }
         }
       } finally {
         rl.close();
       }
-      print(`Done: verified ${verifiedCount} of ${drafts.length} drafts.`);
+      const depNote = deprecatedCount > 0 ? `, deprecated ${deprecatedCount}` : "";
+      print(`Done: verified ${verifiedCount}${depNote} of ${drafts.length} drafts.`);
       return 0;
     }
     case "index": {

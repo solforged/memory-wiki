@@ -16,6 +16,8 @@ export type Info = {
 	tier: string,
 	stale: boolean | string,
 	superseded_by: string?,
+	generated_by: string?,
+	generated_at: string?,
 }
 
 export type RunOptions = {

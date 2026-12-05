@@ -302,11 +302,28 @@ type ReviewState = {
 local REVIEW_COLS: { Col } = {
 	{ id = "title", head = "Entry", grow = 1 },
 	{ id = "type", head = "Type", priority = -1 },
+	{ id = "updated", head = "Updated", priority = -1 },
 	{ id = "status", head = "Status" },
 	{ id = "tier", head = "Trust", priority = -1 },
 	{ id = "open", head = "", align = "end" },
 	{ id = "verify", head = "", align = "end" },
 }
+
+local function updatedText(info: Info): string
+	local by = info.generated_by
+	if by then
+		by = by:gsub("^memory%-wiki%-dream/", "dream/")
+	end
+	local date = if info.generated_at then info.generated_at:sub(1, 10) else nil
+	if by and date then
+		return `{by} · {date}`
+	elseif by then
+		return by
+	elseif date then
+		return date
+	end
+	return "—"
+end
 
 local function loadReview(state: ReviewState, cx: BlockCx)
 	state.serial += 1
@@ -323,11 +340,17 @@ local function loadReview(state: ReviewState, cx: BlockCx)
 					table.insert(rows, info)
 				end
 			end
-			-- Drafts first, then stale entries, each by title.
+			-- Drafts newest-first, then stale entries by title.
 			table.sort(rows, function(a, b)
 				local ad, bd = a.status == "draft", b.status == "draft"
 				if ad ~= bd then
 					return ad
+				end
+				if ad then
+					local at, bt = a.generated_at or "", b.generated_at or ""
+					if at ~= bt then
+						return at > bt
+					end
 				end
 				return a.title:lower() < b.title:lower()
 			end)
@@ -373,6 +396,7 @@ local function reviewRow(state: ReviewState, info: Info): TableRow
 		cells = {
 			{ ui.span(info.title), ui.span("  " .. info.id, "mono muted") },
 			info.type,
+			{ ui.span(updatedText(info), "muted") },
 			{ badge = { text = status, tone = if info.status == "draft" or stale then "warning" else statusTone(info.status) } },
 			{ badge = { text = info.tier, tone = tierTone(info.tier) } },
 			{ button = { text = "Open", act = "open" } },

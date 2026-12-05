@@ -219,7 +219,7 @@ tern.route.open(function(req, _cx)
 	return if id then { block = wiki.ENTRY_BLOCK, args = { id } } else nil
 end)
 
-local INFO_SIG = '{id: string, path: string, area: "default", type: string, title: string, description: string, aliases: {string}, tags: {string}, status: string, tier: string, stale: boolean | "malformed", revision: string, superseded_by: string?}'
+local INFO_SIG = '{id: string, path: string, area: "default", type: string, title: string, description: string, aliases: {string}, tags: {string}, status: string, tier: string, stale: boolean | "malformed", revision: string, superseded_by: string?, generated_by: string?, generated_at: string?}'
 local TRUST_DOC = " Entries carry status and tier; treat drafts and unverified entries as unconfirmed."
 
 local function registerRead(name: string, command: string, sig: string, doc: string)

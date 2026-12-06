@@ -93,18 +93,26 @@ if (needDeps) {
   report("ok", path.join(repo, "node_modules"));
 }
 
-// 2. Link the `wiki` CLI and shared Agent Skill.
+// 2. Link the `wiki` CLI and shared Agent Skills.
 ensureLink(path.join(repo, "bin", "wiki.js"), path.join(home, ".local", "bin", "wiki"));
-const sharedSkill = path.join(home, ".agents", "skills", "memory-wiki");
-ensureLink(path.join(repo, "skills", "memory-wiki"), sharedSkill);
+const skillsRoot = path.join(repo, "skills");
+const skillNames = fs
+  .readdirSync(skillsRoot, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
+for (const name of skillNames) {
+  const sharedSkill = path.join(home, ".agents", "skills", name);
+  ensureLink(path.join(skillsRoot, name), sharedSkill);
 
-// 3. Bridge into Antigravity and Claude Code skill directories when present.
-for (const bridgeDir of [
-  path.join(home, ".gemini", "config", "skills"),
-  path.join(home, ".claude", "skills"),
-]) {
-  if (fs.existsSync(bridgeDir) && fs.statSync(bridgeDir).isDirectory()) {
-    ensureLink(sharedSkill, path.join(bridgeDir, "memory-wiki"));
+  // 3. Bridge into Antigravity and Claude Code skill directories when present.
+  for (const bridgeDir of [
+    path.join(home, ".gemini", "config", "skills"),
+    path.join(home, ".claude", "skills"),
+  ]) {
+    if (fs.existsSync(bridgeDir) && fs.statSync(bridgeDir).isDirectory()) {
+      ensureLink(sharedSkill, path.join(bridgeDir, name));
+    }
   }
 }
 

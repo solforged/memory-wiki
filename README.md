@@ -5,7 +5,7 @@ A personal wiki that agents use as long-term memory. The wiki is an [Open Knowle
 | Part | Path | Does |
 | --- | --- | --- |
 | Library, `wiki` CLI, and harness hooks | `src/`, `bin/wiki.js` | Look up, search, capture, deprecate, review/verify, `now.md`, lint, private areas, and `agy`/`claude` lifecycle hooks |
-| Agent Skill | `skills/memory-wiki/` | Shared skill for Antigravity, Claude Code, and omp |
+| Agent Skills | `skills/` | `memory-wiki`, `park`, and `wiki-sync` skills for Antigravity, Claude Code, Codex, and omp |
 | omp extension | `omp/extension.ts` | `now.md` in the cached system prompt, `wiki` and `wiki_capture` tools, `/wiki`, prompt recall, and local-model guards |
 | Tern plugin | `tern/` | Picker, entry and review blocks with Verify, recall IDs that open the entry block, lock and unlock commands, lookups for Carly |
 

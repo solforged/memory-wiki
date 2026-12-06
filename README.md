@@ -201,6 +201,8 @@ Override defaults per host in `.memory-wiki.local.yml` (`dream.role`, `dream.rem
 ## Develop
 
 ```sh
-npm test        # includes a test that creates and mounts a real encrypted image
+nix flake check # lint + sandbox-safe unit tests
+nix build       # packages wiki CLI, libexec wrappers, and skills
+npm test        # full suite, including a macOS encrypted sparsebundle test
 npm run lint
 ```

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Idempotent installer for memory-wiki (safe for `mise bootstrap --only repos`):
+// Idempotent installer for memory-wiki:
 // installs JS dependencies if missing, links the `wiki` CLI and shared Agent
 // Skill, bridges skill dirs when present, links omp/tern plugins when those
 // tools exist, and reports wiki/area status without ever creating sparsebundles.
@@ -69,31 +69,24 @@ function ensureLink(source, target) {
   report("review", target, isLink ? `points to ${fs.readlinkSync(target)}` : "not a symlink");
 }
 
-// 1. Install Node dependencies (only `yaml`) when missing or older than aube-lock.yaml.
+// 1. Install Node dependencies (only `yaml`) when missing.
 const nodeModules = path.join(repo, "node_modules");
 const yamlPkg = path.join(nodeModules, "yaml", "package.json");
-const lockFile = path.join(repo, "aube-lock.yaml");
-let needDeps = !fs.existsSync(yamlPkg);
-if (!needDeps && fs.existsSync(lockFile)) {
-  needDeps = fs.statSync(lockFile).mtimeMs > fs.statSync(nodeModules).mtimeMs;
-}
+const needDeps = !fs.existsSync(yamlPkg);
 if (needDeps) {
-  const pm = which("aube") ?? which("npm");
+  const pm = which("npm");
   if (!pm) {
     conflicts++;
-    report("failed", path.join(repo, "node_modules"), "neither aube nor npm found on PATH");
+    report("failed", path.join(repo, "node_modules"), "npm not found on PATH");
   } else if (dryRun) {
-    report("would install", path.join(repo, "node_modules"), path.basename(pm));
+    report("would install", path.join(repo, "node_modules"), "npm");
   } else {
-    const args = path.basename(pm) === "aube" && fs.existsSync(lockFile)
-      ? ["install", "--frozen-lockfile"]
-      : ["install"];
-    const result = spawnSync(pm, args, { cwd: repo, encoding: "utf8" });
+    const result = spawnSync(pm, ["install"], { cwd: repo, encoding: "utf8" });
     if (result.status !== 0) {
       conflicts++;
       report("failed", path.join(repo, "node_modules"), (result.stderr || result.stdout).trim().split("\n")[0]);
     } else {
-      report("install", path.join(repo, "node_modules"), path.basename(pm));
+      report("install", path.join(repo, "node_modules"), "npm");
     }
   }
 } else {

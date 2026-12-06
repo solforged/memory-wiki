@@ -381,7 +381,7 @@ test("now.md is preserved when fresh and auto-written when stale", async (t) => 
 
 test("renderLaunchAgentPlist, extractJsonObject, and CLI dream commands behave as expected", (t) => {
   const xml = renderLaunchAgentPlist({
-    nodeBin: "/Users/ada/.local/share/mise/shims/node",
+    nodeBin: "/etc/profiles/per-user/ada/bin/node",
     wikiBin: "/Users/ada/src/memory-wiki/bin/wiki.js",
     slots: ["03:15", "05:00"],
     logPath: "/Users/ada/.cache/memory-wiki/dream/launchd.log",
@@ -389,7 +389,7 @@ test("renderLaunchAgentPlist, extractJsonObject, and CLI dream commands behave a
     wikiHome: null,
   });
   assert.match(xml, /<string>io\.sowilo\.memory-wiki\.dream<\/string>/);
-  assert.match(xml, /<array>\s*<string>\/Users\/ada\/src\/memory-wiki\/libexec\/io\.sowilo\.memory-wiki\.dream<\/string>\s*<string>\/Users\/ada\/\.local\/share\/mise\/shims\/node<\/string>/);
+  assert.match(xml, /<array>\s*<string>\/Users\/ada\/src\/memory-wiki\/libexec\/io\.sowilo\.memory-wiki\.dream<\/string>\s*<string>\/etc\/profiles\/per-user\/ada\/bin\/node<\/string>/);
   fs.accessSync(path.join(path.dirname(BIN), "..", "libexec", "io.sowilo.memory-wiki.dream"), fs.constants.X_OK);
   assert.match(xml, /<key>MEMORY_WIKI_DEFAULT_ONLY<\/key>\s*<string>1<\/string>/);
   assert.deepEqual(extractJsonObject('```json\n{"summary":"ok"}\n```'), { summary: "ok" });
@@ -411,7 +411,7 @@ test("renderLaunchAgentPlist, extractJsonObject, and CLI dream commands behave a
   assert.match(privateRefused.stderr, /default space only/);
 
   const leafXml = renderLaunchAgentPlist({
-    nodeBin: "/Users/ada/.local/share/mise/shims/node",
+    nodeBin: "/etc/profiles/per-user/ada/bin/node",
     wikiBin: "/Users/ada/src/memory-wiki/bin/wiki.js",
     role: "leaf",
     leafInterval: 1800,

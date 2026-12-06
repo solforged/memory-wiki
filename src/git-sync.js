@@ -506,9 +506,10 @@ export const syncLaunchAgentPath = (home = os.homedir()) =>
   path.join(home, "Library", "LaunchAgents", `${SYNC_LAUNCH_AGENT_LABEL}.plist`);
 
 function stableNodeBin(fallback, home) {
+  const user = path.basename(home);
   for (const p of [
-    path.join(home, ".local", "share", "mise", "shims", "node"),
-    path.join(home, ".local", "share", "aube", "shims", "node"),
+    `/etc/profiles/per-user/${user}/bin/node`,
+    "/run/current-system/sw/bin/node",
     "/opt/homebrew/bin/node",
     "/usr/local/bin/node",
   ]) {
@@ -595,11 +596,12 @@ export function installSyncLaunchAgent({
   const logPath = path.join(cacheDir, "launchd.log");
   fs.mkdirSync(path.dirname(plistPath), { recursive: true });
   fs.mkdirSync(cacheDir, { recursive: true });
+  const user = path.basename(home);
   const pathEnv = [
     ...new Set([
       path.join(home, ".local", "bin"),
-      path.join(home, ".local", "share", "mise", "shims"),
-      path.join(home, ".local", "share", "aube", "shims"),
+      `/etc/profiles/per-user/${user}/bin`,
+      "/run/current-system/sw/bin",
       path.dirname(resolvedNode),
       "/opt/homebrew/bin",
       "/usr/local/bin",

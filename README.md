@@ -201,6 +201,6 @@ Override defaults per host in `.memory-wiki.local.yml` (`dream.role`, `dream.rem
 ## Develop
 
 ```sh
-aube test       # includes a test that creates and mounts a real encrypted image
-aube run lint
+npm test        # includes a test that creates and mounts a real encrypted image
+npm run lint
 ```

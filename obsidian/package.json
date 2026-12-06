@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "mise x bun -- bun build src/main.ts --outfile=main.js --target=browser --format=cjs --minify --external=obsidian --external=@codemirror/state --external=@codemirror/view --external=@codemirror/language --external=@lezer/common",
-    "build:dev": "mise x bun -- bun build src/main.ts --outfile=main.js --target=browser --format=cjs --sourcemap=inline --external=obsidian --external=@codemirror/state --external=@codemirror/view --external=@codemirror/language --external=@lezer/common",
+    "build": "bun build src/main.ts --outfile=main.js --target=browser --format=cjs --minify --external=obsidian --external=@codemirror/state --external=@codemirror/view --external=@codemirror/language --external=@lezer/common",
+    "build:dev": "bun build src/main.ts --outfile=main.js --target=browser --format=cjs --sourcemap=inline --external=obsidian --external=@codemirror/state --external=@codemirror/view --external=@codemirror/language --external=@lezer/common",
     "test": "node --test \"test/*.test.mjs\"",
     "bench": "node --expose-gc bench/benchmark.mjs"
   }

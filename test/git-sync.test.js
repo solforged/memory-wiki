@@ -240,7 +240,7 @@ test("syncDefault skips dirty working trees and aborts cleanly on real concept m
 
 test("renderSyncLaunchAgentPlist, init .gitignore, and CLI sync commands behave as expected", (t) => {
   const xml = renderSyncLaunchAgentPlist({
-    nodeBin: "/Users/ada/.local/share/mise/shims/node",
+    nodeBin: "/etc/profiles/per-user/ada/bin/node",
     wikiBin: "/Users/ada/src/memory-wiki/bin/wiki.js",
     root: "/Users/ada/.local/share/memory-wiki",
     remote: "origin",
@@ -251,7 +251,7 @@ test("renderSyncLaunchAgentPlist, init .gitignore, and CLI sync commands behave 
     wikiHome: null,
   });
   assert.match(xml, /<string>io\.sowilo\.memory-wiki\.sync<\/string>/);
-  assert.match(xml, /<array>\s*<string>\/Users\/ada\/src\/memory-wiki\/libexec\/io\.sowilo\.memory-wiki\.sync<\/string>\s*<string>\/Users\/ada\/\.local\/share\/mise\/shims\/node<\/string>/);
+  assert.match(xml, /<array>\s*<string>\/Users\/ada\/src\/memory-wiki\/libexec\/io\.sowilo\.memory-wiki\.sync<\/string>\s*<string>\/etc\/profiles\/per-user\/ada\/bin\/node<\/string>/);
   fs.accessSync(path.join(path.dirname(BIN), "..", "libexec", "io.sowilo.memory-wiki.sync"), fs.constants.X_OK);
   assert.match(xml, /<key>WatchPaths<\/key>[\s\S]*\.git\/refs\/heads/);
   assert.match(xml, /<key>StartInterval<\/key>\s*<integer>600<\/integer>/);

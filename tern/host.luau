@@ -1,16 +1,19 @@
 --!strict
 -- Blocks. `memory-wiki.entry` shows one entry: its text, trust, links both
 -- ways and frontmatter, with Verify and Deprecate. `memory-wiki.review` lists
--- drafts and stale entries to verify or open. Both read the default space
--- only: agents (Carly included) can read a block's surface, and private
--- entries must not reach them. Verify and Deprecate run with
+-- drafts and stale entries to verify or open. `memory-wiki.search` provides
+-- ranked live search with type scopes and an entry preview. All three read
+-- the default space only: agents (Carly included) can read a block's surface,
+-- and private entries must not reach them. Verify and Deprecate run with
 -- MEMORY_WIKI_HUMAN_CONFIRMED=1: the click of the person at the window stands
 -- in for the terminal confirmation `wiki verify` asks for.
 
 local wiki = require("./wiki")
+local search = require("./search")
 local ui = tern.ui
 
 type Info = wiki.Info
+type SearchHit = wiki.SearchHit
 
 local READ_MS = 10000
 local WRITE_MS = 30000
@@ -487,3 +490,609 @@ local reviewBlock: BlockDef<ReviewState> = {
 }
 
 tern.block.define("review", reviewBlock)
+
+-- Search --------------------------------------------------------------------
+
+local SEARCH_DEBOUNCE_MS = 120
+local PREVIEW_DEBOUNCE_MS = 100
+local MAX_VISIBLE_MATCHES = 100
+local PAGE_STEP = 10
+
+type SearchState = {
+	pick: boolean,
+	entries: { Info }?,
+	err: string?,
+	query: string,
+	-- 1-based byte offset in `query` (from 1 to #query + 1).
+	cursor: number,
+	scope: string,
+	selected: string?,
+	manualSelect: boolean,
+	matches: { search.RankedMatch },
+	scopes: { search.ScopeSpec },
+	totalMatches: number,
+	remoteQuery: string,
+	remoteHits: { [string]: SearchHit }?,
+	searching: boolean,
+	searchTimer: TimerHandle?,
+	previews: { [string]: Entry },
+	previewErr: { [string]: string },
+	previewLoading: string?,
+	previewTimer: TimerHandle?,
+	listSerial: number,
+	searchSerial: number,
+	previewSerial: number,
+	closed: boolean,
+}
+
+local function isPaneAlive(pane: number): boolean
+	for _, p in tern.pane.list() do
+		if p.pane == pane then
+			return true
+		end
+	end
+	return false
+end
+
+local function stopSearchTimers(state: SearchState)
+	if state.searchTimer then
+		state.searchTimer:cancel()
+		state.searchTimer = nil
+	end
+	if state.previewTimer then
+		state.previewTimer:cancel()
+		state.previewTimer = nil
+	end
+end
+
+local function findSelectedMatch(state: SearchState): (search.RankedMatch?, number?)
+	local sel = state.selected
+	if not sel then
+		return nil, nil
+	end
+	for i, match in state.matches do
+		if match.entry.id == sel then
+			return match, i
+		end
+	end
+	return nil, nil
+end
+
+local function schedulePreview(state: SearchState, cx: BlockCx)
+	if state.previewTimer then
+		state.previewTimer:cancel()
+		state.previewTimer = nil
+	end
+	local id = state.selected
+	if not id or state.previews[id] or state.previewErr[id] then
+		state.previewLoading = nil
+		return
+	end
+	state.previewSerial += 1
+	local serial = state.previewSerial
+	state.previewLoading = id
+	state.previewTimer = tern.timer(PREVIEW_DEBOUNCE_MS, function()
+		state.previewTimer = nil
+		if state.closed or serial ~= state.previewSerial or not isPaneAlive(cx.pane) then
+			return
+		end
+		wiki.run({ "show", "--json", "--", id }, { timeout_ms = READ_MS, json = true }, function(value, err)
+			if state.closed or not isPaneAlive(cx.pane) then
+				return
+			end
+			if err then
+				state.previewErr[id] = err
+			else
+				state.previews[id] = value :: Entry
+			end
+			if state.previewLoading == id then
+				state.previewLoading = nil
+			end
+			if state.selected == id then
+				cx:render()
+			end
+		end)
+	end)
+end
+
+local function recomputeSearch(state: SearchState, cx: BlockCx, resetSelection: boolean)
+	local entries = state.entries
+	if not entries then
+		state.matches = {}
+		state.scopes = {}
+		state.totalMatches = 0
+		state.selected = nil
+		return
+	end
+	local trimmed = wiki.trim(state.query)
+	local remoteHits = if trimmed ~= "" and state.remoteQuery == trimmed then state.remoteHits else nil
+	local ranked = search.rankEntries(entries, state.query, remoteHits, state.scope)
+	state.matches = ranked.matches
+	state.totalMatches = ranked.totalMatches
+	state.scopes = search.buildScopes(entries, ranked.scopeCounts, ranked.totalMatches)
+
+	local prevSelected = state.selected
+	if #state.matches == 0 then
+		state.selected = nil
+	elseif resetSelection or not prevSelected or not state.manualSelect then
+		state.selected = state.matches[1].entry.id
+	else
+		local kept = false
+		for _, match in state.matches do
+			if match.entry.id == prevSelected then
+				kept = true
+				break
+			end
+		end
+		if not kept then
+			state.selected = state.matches[1].entry.id
+		end
+	end
+	if state.selected ~= prevSelected or (state.selected and not state.previews[state.selected] and state.previewLoading ~= state.selected) then
+		schedulePreview(state, cx)
+	end
+end
+
+local function scheduleRemoteSearch(state: SearchState, cx: BlockCx)
+	if state.searchTimer then
+		state.searchTimer:cancel()
+		state.searchTimer = nil
+	end
+	local trimmed = wiki.trim(state.query)
+	if trimmed == "" then
+		state.searchSerial += 1
+		state.remoteQuery = ""
+		state.remoteHits = nil
+		state.searching = false
+		return
+	end
+	if state.remoteQuery == trimmed and state.remoteHits ~= nil then
+		state.searching = false
+		return
+	end
+	state.searching = true
+	state.searchSerial += 1
+	local serial = state.searchSerial
+	state.searchTimer = tern.timer(SEARCH_DEBOUNCE_MS, function()
+		state.searchTimer = nil
+		if state.closed or serial ~= state.searchSerial or not isPaneAlive(cx.pane) then
+			return
+		end
+		wiki.run({ "search", "--json", "--limit", "50", "--", trimmed }, { timeout_ms = READ_MS, json = true }, function(value, err)
+			if state.closed or serial ~= state.searchSerial or not isPaneAlive(cx.pane) then
+				return
+			end
+			state.searching = false
+			if not err and type(value) == "table" then
+				local hitsMap: { [string]: SearchHit } = {}
+				for _, hit in value :: { SearchHit } do
+					hitsMap[hit.id] = hit
+				end
+				state.remoteQuery = trimmed
+				state.remoteHits = hitsMap
+				recomputeSearch(state, cx, false)
+			end
+			cx:render()
+		end)
+	end)
+end
+
+local function loadSearchCatalog(state: SearchState, cx: BlockCx)
+	state.listSerial += 1
+	local serial = state.listSerial
+	state.err = nil
+	wiki.run({ "list", "--json" }, { timeout_ms = READ_MS, json = true }, function(value, err)
+		if state.closed or serial ~= state.listSerial or not isPaneAlive(cx.pane) then
+			return
+		end
+		if err then
+			state.entries = nil
+			state.err = err
+		else
+			state.entries = value :: { Info }
+			state.err = nil
+			recomputeSearch(state, cx, true)
+			if wiki.trim(state.query) ~= "" then
+				scheduleRemoteSearch(state, cx)
+			end
+		end
+		cx:render()
+	end)
+end
+
+local function setQuery(state: SearchState, cx: BlockCx, nextQuery: string, nextCursor: number)
+	state.query = nextQuery
+	state.cursor = math.min(math.max(nextCursor, 1), #nextQuery + 1)
+	state.manualSelect = false
+	recomputeSearch(state, cx, true)
+	scheduleRemoteSearch(state, cx)
+end
+
+local function moveSelection(state: SearchState, cx: BlockCx, delta: number): boolean
+	local total = math.min(#state.matches, MAX_VISIBLE_MATCHES)
+	if total == 0 then
+		return false
+	end
+	local _, idx = findSelectedMatch(state)
+	local current = idx or 1
+	local target = math.min(math.max(current + delta, 1), total)
+	local nextId = state.matches[target].entry.id
+	if nextId == state.selected then
+		return false
+	end
+	state.selected = nextId
+	state.manualSelect = true
+	schedulePreview(state, cx)
+	return true
+end
+
+local function cycleScope(state: SearchState, cx: BlockCx, step: number): boolean
+	if #state.scopes <= 1 then
+		return false
+	end
+	local idx = 1
+	for i, s in state.scopes do
+		if s.id == state.scope then
+			idx = i
+			break
+		end
+	end
+	local nextIdx = ((idx - 1 + step) % #state.scopes) + 1
+	local nextScope = state.scopes[nextIdx].id
+	if nextScope == state.scope then
+		return false
+	end
+	state.scope = nextScope
+	recomputeSearch(state, cx, false)
+	return true
+end
+
+local function closeSearch(state: SearchState, cx: BlockCx)
+	state.closed = true
+	stopSearchTimers(state)
+	cx:exit(0)
+end
+
+local function openSelected(state: SearchState, cx: BlockCx, asFile: boolean, windowKey: string?)
+	local match = findSelectedMatch(state)
+	if not match then
+		return
+	end
+	local target = if asFile then match.entry.path .. ":1" else match.entry.path
+	local opts = if windowKey then { window = windowKey } else nil
+	if state.pick then
+		state.closed = true
+		stopSearchTimers(state)
+		cx:exit(0)
+		cx:open(target, opts)
+	else
+		cx:open(target, opts)
+	end
+end
+
+local function rowDetail(match: search.RankedMatch): string
+	local entry = match.entry
+	local parts: { string } = {}
+	local showAlias = match.matchedAlias ~= nil and #match.hits == 0
+	if showAlias and match.matchedAlias then
+		table.insert(parts, "alias: " .. match.matchedAlias)
+	end
+	if match.snippet and match.snippet ~= "" and match.snippet ~= entry.description then
+		table.insert(parts, match.snippet)
+	elseif entry.description ~= "" then
+		table.insert(parts, entry.description)
+	elseif #entry.aliases > 0 and not showAlias then
+		table.insert(parts, table.concat(entry.aliases, ", "))
+	end
+	if #parts == 0 then
+		return entry.id
+	end
+	return table.concat(parts, " · ")
+end
+
+local function rowBadges(entry: Info): { { [string]: any } }?
+	local badges: { { [string]: any } } = {}
+	if entry.status == "draft" or entry.status == "deprecated" then
+		table.insert(badges, { text = entry.status, tone = statusTone(entry.status) })
+	end
+	local stale = staleText(entry.stale)
+	if stale then
+		table.insert(badges, { text = stale, tone = "warning" })
+	end
+	return if #badges > 0 then badges else nil
+end
+
+local function searchPreview(state: SearchState): { Node }
+	local match = findSelectedMatch(state)
+	if not match then
+		return {}
+	end
+	local entry = match.entry
+	local badges: { Node } = {
+		ui.badge(entry.status, statusTone(entry.status)),
+		ui.badge(entry.tier, tierTone(entry.tier)),
+	}
+	local stale = staleText(entry.stale)
+	if stale then
+		table.insert(badges, ui.badge(stale, "warning"))
+	end
+	local head: { Node } = { ui.row(badges) }
+	if entry.description ~= "" then
+		table.insert(head, ui.text(entry.description))
+	end
+	if #entry.aliases > 0 then
+		table.insert(head, ui.text({ ui.span("Aliases: ", "muted"), ui.span(table.concat(entry.aliases, ", ")) }))
+	end
+	local tags = entry.tags
+	if tags and #tags > 0 then
+		table.insert(head, ui.text({ ui.span("Tags: ", "muted"), ui.span(table.concat(tags, ", "), "mono muted") }))
+	end
+
+	local children: { Node } = {
+		ui.card(entry.title, head, {
+			meta = { ui.span(entry.type, "muted"), ui.span(" " .. entry.id, "mono muted") },
+		}),
+	}
+	local full = state.previews[entry.id]
+	local perr = state.previewErr[entry.id]
+	if full then
+		table.insert(children, ui.md(linkBody(full), { run = false }))
+	elseif perr then
+		table.insert(children, ui.text({ ui.span(perr, "error") }))
+	else
+		if match.snippet and match.snippet ~= "" and match.snippet ~= entry.description then
+			table.insert(children, ui.text({ ui.span(match.snippet, "muted") }))
+		end
+		table.insert(children, ui.text({ ui.span("Loading entry…", "muted") }))
+	end
+	return children
+end
+
+local searchBlock: BlockDef<SearchState> = {
+	font = "sans",
+
+	init = function(cx, args, saved)
+		local pick = args[1] == "pick"
+		local initialQuery = if type(saved) == "table" and type(saved.query) == "string" then saved.query else ""
+		local initialScope = if type(saved) == "table" and type(saved.scope) == "string" then saved.scope else "all"
+		local state: SearchState = {
+			pick = pick,
+			entries = nil,
+			err = nil,
+			query = initialQuery,
+			cursor = #initialQuery + 1,
+			scope = initialScope,
+			selected = nil,
+			manualSelect = false,
+			matches = {},
+			scopes = {},
+			totalMatches = 0,
+			remoteQuery = "",
+			remoteHits = nil,
+			searching = false,
+			searchTimer = nil,
+			previews = {},
+			previewErr = {},
+			previewLoading = nil,
+			previewTimer = nil,
+			listSerial = 0,
+			searchSerial = 0,
+			previewSerial = 0,
+			closed = false,
+		}
+		loadSearchCatalog(state, cx)
+		return state
+	end,
+
+	title = function(state)
+		local trimmed = wiki.trim(state.query)
+		return if trimmed ~= "" then "Wiki: " .. trimmed else "Wiki search"
+	end,
+
+	view = function(state, _cx)
+		local pickerState = if state.err then "error" elseif state.entries == nil then "loading" else "ready"
+		local visibleCount = math.min(#state.matches, MAX_VISIBLE_MATCHES)
+		local items: { { [string]: any } } = table.create(visibleCount)
+		local order: { string } = table.create(visibleCount)
+		local hits: { [string]: { search.HitRange } } = {}
+		local hasHits = false
+
+		for i = 1, visibleCount do
+			local match = state.matches[i]
+			local entry = match.entry
+			local tKey = search.typeKey(entry.type)
+			items[i] = {
+				id = entry.id,
+				label = entry.title,
+				detail = rowDetail(match),
+				icon = search.typeIcon(tKey),
+				badges = rowBadges(entry),
+				facts = { type = search.typeLabel(tKey) },
+				tone = if entry.status == "deprecated" then "muted" else nil,
+			}
+			order[i] = entry.id
+			if #match.hits > 0 then
+				hits[entry.id] = match.hits
+				hasHits = true
+			end
+		end
+
+		local hasSelection = findSelectedMatch(state) ~= nil
+		local actions: { { [string]: any } } = {
+			{ id = "close", label = "Close", keys = { "esc" } },
+			{ id = "file", label = "Open file", keys = { "cmd+enter" }, ["end"] = true, disabled = not hasSelection },
+			{ id = "open", label = "Open", keys = { "enter" }, primary = true, disabled = not hasSelection },
+		}
+		if state.err then
+			table.insert(actions, { id = "retry", label = "Retry" })
+		end
+
+		local emptyText = if state.entries and #state.entries == 0
+			then "No wiki entries yet"
+			elseif state.searching then "Searching entry text…"
+			else "No matching wiki entries"
+
+		local props: { [string]: any } = {
+			key = "search",
+			size = "screen",
+			layout = "cards",
+			density = "snug",
+			preview = "side",
+			title = "Wiki",
+			icon = "search",
+			noun = "entries",
+			placeholder = "Search titles, aliases, tags, or text…",
+			query = state.query,
+			cursor = search.utf16Offset(state.query, state.cursor),
+			state = pickerState,
+			message = state.err,
+			empty = emptyText,
+			total = if state.entries then #state.entries else nil,
+			scopes = if #state.scopes > 0 then state.scopes else nil,
+			scope = state.scope,
+			columns = {
+				{ id = "type", head = "Type", format = "dim", priority = 50, min = 13 },
+			},
+			items = items,
+			order = order,
+			selected = state.selected,
+			hits = if hasHits then hits else nil,
+			actions = actions,
+		}
+
+		return {
+			layer = ui.col({
+				ui.node("picker", props, searchPreview(state)),
+			}),
+		}
+	end,
+
+	key = function(state, key, cx)
+		local name = key.name
+		if name == "escape" then
+			if state.pick or state.query == "" then
+				closeSearch(state, cx)
+			else
+				setQuery(state, cx, "", 1)
+			end
+			return true
+		elseif name == "enter" then
+			openSelected(state, cx, key.meta, nil)
+			return true
+		elseif name == "up" or (key.ctrl and name == "p") then
+			return moveSelection(state, cx, -1)
+		elseif name == "down" or (key.ctrl and name == "n") then
+			return moveSelection(state, cx, 1)
+		elseif name == "page_up" then
+			return moveSelection(state, cx, -PAGE_STEP)
+		elseif name == "page_down" then
+			return moveSelection(state, cx, PAGE_STEP)
+		elseif name == "tab" then
+			return cycleScope(state, cx, if key.shift then -1 else 1)
+		elseif name == "left" then
+			local nextCursor = if key.meta
+				then 1
+				elseif key.alt then search.prevWordByte(state.query, state.cursor)
+				else search.prevCharByte(state.query, state.cursor)
+			if nextCursor == state.cursor then
+				return false
+			end
+			state.cursor = nextCursor
+			return true
+		elseif name == "right" then
+			local nextCursor = if key.meta
+				then #state.query + 1
+				elseif key.alt then search.nextWordByte(state.query, state.cursor)
+				else search.nextCharByte(state.query, state.cursor)
+			if nextCursor == state.cursor then
+				return false
+			end
+			state.cursor = nextCursor
+			return true
+		elseif name == "home" or (key.ctrl and name == "a") then
+			if state.cursor == 1 then
+				return false
+			end
+			state.cursor = 1
+			return true
+		elseif name == "end" or (key.ctrl and name == "e") then
+			local endPos = #state.query + 1
+			if state.cursor == endPos then
+				return false
+			end
+			state.cursor = endPos
+			return true
+		elseif name == "backspace" or (key.ctrl and (name == "w" or name == "u")) then
+			if state.cursor <= 1 then
+				return false
+			end
+			local cutStart = if key.meta or (key.ctrl and name == "u")
+				then 1
+				elseif key.alt or (key.ctrl and name == "w") then search.prevWordByte(state.query, state.cursor)
+				else search.prevCharByte(state.query, state.cursor)
+			local nextQuery = string.sub(state.query, 1, cutStart - 1) .. string.sub(state.query, state.cursor)
+			setQuery(state, cx, nextQuery, cutStart)
+			return true
+		elseif name == "delete" then
+			if state.cursor > #state.query then
+				return false
+			end
+			local cutEnd = search.nextCharByte(state.query, state.cursor)
+			local nextQuery = string.sub(state.query, 1, state.cursor - 1) .. string.sub(state.query, cutEnd)
+			setQuery(state, cx, nextQuery, state.cursor)
+			return true
+		elseif name == "paste" and type(key.text) == "string" then
+			local pasted = key.text:gsub("[\r\n]+", " ")
+			if pasted == "" then
+				return false
+			end
+			local nextQuery = string.sub(state.query, 1, state.cursor - 1) .. pasted .. string.sub(state.query, state.cursor)
+			setQuery(state, cx, nextQuery, state.cursor + #pasted)
+			return true
+		elseif type(key.text) == "string" and key.text ~= "" and not key.ctrl and not key.meta and not key.alt then
+			local text = key.text
+			local nextQuery = string.sub(state.query, 1, state.cursor - 1) .. text .. string.sub(state.query, state.cursor)
+			setQuery(state, cx, nextQuery, state.cursor + #text)
+			return true
+		end
+		return false
+	end,
+
+	event = function(state, ev, cx)
+		local windowKey = if type(ev.window) == "string" then ev.window else nil
+		if ev.ev == "select" and type(ev.item) == "string" then
+			if ev.item ~= state.selected then
+				state.selected = ev.item
+				state.manualSelect = true
+				schedulePreview(state, cx)
+			end
+		elseif ev.ev == "activate" and type(ev.item) == "string" then
+			state.selected = ev.item
+			openSelected(state, cx, false, windowKey)
+		elseif ev.ev == "action" then
+			if ev.act == "scope" and type(ev.value) == "string" then
+				state.scope = ev.value
+				recomputeSearch(state, cx, false)
+			elseif ev.act == "open" then
+				openSelected(state, cx, false, windowKey)
+			elseif ev.act == "file" then
+				openSelected(state, cx, true, windowKey)
+			elseif ev.act == "clear" then
+				setQuery(state, cx, "", 1)
+			elseif ev.act == "retry" then
+				loadSearchCatalog(state, cx)
+			elseif ev.act == "close" then
+				closeSearch(state, cx)
+			end
+		end
+	end,
+
+	save = function(state)
+		if state.pick then
+			return nil
+		end
+		return { query = state.query, scope = state.scope }
+	end,
+}
+
+tern.block.define("search", searchBlock)

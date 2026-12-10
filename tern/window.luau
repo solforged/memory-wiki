@@ -1,12 +1,13 @@
 --!strict
--- The wiki in Tern: a picker over its entries, commands to unlock and lock
--- the private areas and to review drafts, status segments for drafts and
--- unlocked areas, links to entry files (recall IDs in omp, links in entry
--- blocks) that open the entry block, and lookup, search and read for Carly.
--- Everything goes through the `wiki` CLI. Entries of a private area are shown
--- to the person at the window and to nothing else: Carly's calls never name
--- an area, so the CLI answers them from the default space only, and the
--- blocks (whose surfaces agents can read) show the default space only.
+-- The wiki in Tern: a default-space search picker block, a window-only lookup
+-- for unlocked private areas, commands to unlock and lock private areas and to
+-- review drafts, status segments for drafts and unlocked areas, links to entry
+-- files (recall IDs in omp, links in entry blocks) that open the entry block,
+-- and lookup, search and read for Carly. Everything goes through the `wiki`
+-- CLI. Entries of a private area are shown to the person at the window and to
+-- nothing else: Carly's calls never name an area, so the CLI answers them from
+-- the default space only, and the blocks (whose surfaces agents can read) show
+-- the default space only.
 
 local wiki = require("./wiki")
 
@@ -23,9 +24,9 @@ local function read(args: { string }, done: (value: any, err: string?, cx: Windo
 	wiki.run(args, { timeout_ms = READ_TIMEOUT_MS, json = true }, done)
 end
 
--- Opens a wiki block beside the focused pane, in the tab that asked for it.
-local function openBlock(cx: WindowCx, kind: string, args: { string }?)
-	if not cx:new_block(kind, args, "beside") then
+-- Opens a wiki block (`beside` by default) in the tab that asked for it.
+local function openBlock(cx: WindowCx, kind: string, args: { string }?, how: How?)
+	if not cx:new_block(kind, args, how or "beside") then
 		cx:toast("error", "Could not open the wiki block", "The memory-wiki plugin is not ready on this host.")
 	end
 end
@@ -72,52 +73,103 @@ tern.command({
 	id = "lookup",
 	title = "Wiki: Look up…",
 	icon = "search",
+	run = function(cx)
+		local focused = cx.session:focused()
+		if focused then
+			local info = cx.session:pane(focused)
+			if info and info.block == wiki.SEARCH_BLOCK then
+				return
+			end
+		end
+		openBlock(cx, wiki.SEARCH_BLOCK, { "pick" }, "over")
+	end,
+})
+
+-- Searches unlocked private areas in window-only prompts/pickers so private
+-- entries never enter a host block surface that agents can read.
+tern.command({
+	id = "lookup_private",
+	title = "Wiki: Look up private…",
+	icon = "lock",
 	run = function()
-		read({ "list", "--json", "--area", "all" }, function(value, err, cx)
+		read(AREA_STATUS, function(value, err, cx)
 			if not cx then
 				return
 			end
 			if err then
-				-- A diagnostic from an all-area read can contain private entry paths.
-				cx:toast("error", "Could not list wiki entries.")
+				cx:toast("error", "Could not check private wiki areas.")
 				return
 			end
-			local entries = value :: { Info }
-			if #entries == 0 then
-				cx:toast("info", "No wiki entries found.")
+			local unlocked: { string } = {}
+			for _, area in value :: { Area } do
+				if area.mounted then
+					table.insert(unlocked, area.name)
+				end
+			end
+			if #unlocked == 0 then
+				cx:toast("info", "No private wiki area is unlocked.", "Run Wiki: Unlock a private area… first.")
 				return
 			end
-			local items: { PickItem } = table.create(#entries)
-			for i, entry in entries do
-				local detail = { entry.type, entry.tier }
-				if entry.status == "draft" or entry.status == "deprecated" then
-					table.insert(detail, entry.status)
+			cx:prompt({
+				placeholder = "Search unlocked private areas (blank lists all)",
+				icon = "lock",
+				action = "search",
+			}):next(function(query, _promptErr, promptCx)
+				if query == nil or not promptCx then
+					return
 				end
-				if entry.stale then
-					table.insert(detail, "stale")
+				local trimmed = wiki.trim(query)
+				local args: { string } = if trimmed == "" then { "list", "--json" } else { "search", "--json", "--limit", "50" }
+				for _, name in unlocked do
+					table.insert(args, "--area")
+					table.insert(args, name)
 				end
-				if entry.area ~= "default" then
-					table.insert(detail, entry.area)
+				if trimmed ~= "" then
+					table.insert(args, "--")
+					table.insert(args, trimmed)
 				end
-				if entry.description ~= "" then
-					table.insert(detail, entry.description)
-				end
-				-- The picker filters only the label, so keep aliases next to the title.
-				local label = if #entry.aliases == 0 then entry.title else entry.title .. " · " .. table.concat(entry.aliases, ", ")
-				items[i] = { label = label, detail = table.concat(detail, " · "), id = entry.id, path = entry.path, area = entry.area }
-			end
-			cx:pick({ items = items, placeholder = "Find a wiki entry", icon = "search", action = "open" })
-				:next(function(item, _err, freshCx)
-					if not item or not freshCx then
+				read(args, function(found, searchErr, pickCx)
+					if not pickCx then
 						return
 					end
-					-- Private entries stay out of blocks, whose surfaces agents can read.
-					if item.area == "default" then
-						openBlock(freshCx, wiki.ENTRY_BLOCK, { item.id })
-					else
-						freshCx:open(item.path, "preview")
+					if searchErr then
+						-- Avoid surfacing private entry paths in a diagnostic toast.
+						pickCx:toast("error", "Could not search private wiki entries.")
+						return
 					end
+					local entries = found :: { wiki.SearchHit }
+					if #entries == 0 then
+						pickCx:toast("info", if trimmed == "" then "No private wiki entries found." else "No private wiki entries matched.")
+						return
+					end
+					local items: { PickItem } = table.create(#entries)
+					for i, entry in entries do
+						local detail = { entry.area, entry.type }
+						if entry.status == "draft" or entry.status == "deprecated" then
+							table.insert(detail, entry.status)
+						end
+						if entry.stale then
+							table.insert(detail, "stale")
+						end
+						if type(entry.snippet) == "string" and entry.snippet ~= "" then
+							table.insert(detail, entry.snippet)
+						elseif entry.description ~= "" then
+							table.insert(detail, entry.description)
+						end
+						items[i] = { label = entry.title, detail = table.concat(detail, " · "), path = entry.path }
+					end
+					pickCx:pick({
+						items = items,
+						placeholder = if trimmed == "" then "Private wiki entries" else `Matches for "{trimmed}"`,
+						icon = "lock",
+						action = "open",
+					}):next(function(item, _pickErr, openCx)
+						if item and openCx then
+							openCx:open(item.path, "preview")
+						end
+					end)
 				end)
+			end)
 		end)
 	end,
 })

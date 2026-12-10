@@ -16,3 +16,9 @@ palette = false
 id = "review"
 title = "Wiki review"
 icon = "check"
+
+[[blocks]]
+id = "search"
+title = "Wiki search"
+icon = "search"
+palette = false

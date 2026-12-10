@@ -11,6 +11,7 @@ export type Info = {
 	type: string,
 	title: string,
 	aliases: { string },
+	tags: { string }?,
 	description: string,
 	status: string,
 	tier: string,
@@ -18,6 +19,12 @@ export type Info = {
 	superseded_by: string?,
 	generated_by: string?,
 	generated_at: string?,
+}
+
+-- What `wiki search --json` returns per hit.
+export type SearchHit = Info & {
+	score: number,
+	snippet: string,
 }
 
 export type RunOptions = {
@@ -65,6 +72,7 @@ end
 
 M.ENTRY_BLOCK = "memory-wiki.entry"
 M.REVIEW_BLOCK = "memory-wiki.review"
+M.SEARCH_BLOCK = "memory-wiki.search"
 
 function M.trim(text: string): string
 	return text:match("^%s*(.-)%s*$") or ""

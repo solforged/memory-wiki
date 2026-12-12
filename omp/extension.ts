@@ -299,7 +299,7 @@ export default function memoryWiki(pi: ExtensionAPI) {
     name: "wiki",
     label: "Wiki",
     description:
-      "Read the user's memory-wiki of names, terms, projects, investigations, recent log entries, and now.md. Look a name up here before guessing what it means. Results carry a status and a trust tier.",
+      "Read the user's memory-wiki of names, terms, projects, investigations, recent log entries, and now.md. Look a name up here before guessing what it means. Results carry a status and a trust tier. CLI syntax: `wiki <op> [--query <id|words>]` (e.g. `wiki show --query concepts/foo`).",
     parameters: z.object({
       op: z
         .enum(["lookup", "search", "show", "list", "recent", "now"])
@@ -310,6 +310,10 @@ export default function memoryWiki(pi: ExtensionAPI) {
         .string()
         .optional()
         .describe("lookup: a name. search: words. show: an id such as concepts/sparse-bundle."),
+      id: z
+        .string()
+        .optional()
+        .describe("Alias for query when op=show (e.g. concepts/sparse-bundle)."),
       type: z.string().optional().describe(`search, list: only this type (${TYPES})`),
       status: z.string().optional().describe("search, list: draft, stable, or deprecated"),
       area: z
@@ -351,7 +355,7 @@ export default function memoryWiki(pi: ExtensionAPI) {
       }
       const files = wiki.concepts(root, settings, { areas });
       const summary = (file: WikiFile) => wiki.formatSummary(wiki.describe(file));
-      const query = (params.query ?? "").trim();
+      const query = (params.query ?? params.id ?? "").trim();
       if ((params.op === "lookup" || params.op === "show") && !query)
         throw new Error(`${params.op} needs a query`);
       let shown: WikiFile[];

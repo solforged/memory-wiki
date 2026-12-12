@@ -495,7 +495,7 @@ tern.block.define("review", reviewBlock)
 
 local SEARCH_DEBOUNCE_MS = 120
 local PREVIEW_DEBOUNCE_MS = 100
-local MAX_VISIBLE_MATCHES = 100
+local MAX_VISIBLE_MATCHES = 250
 local PAGE_STEP = 10
 
 type SearchState = {
@@ -604,8 +604,8 @@ local function recomputeSearch(state: SearchState, cx: BlockCx, resetSelection: 
 		state.selected = nil
 		return
 	end
-	local trimmed = wiki.trim(state.query)
-	local remoteHits = if trimmed ~= "" and state.remoteQuery == trimmed then state.remoteHits else nil
+	local textQuery = search.parseQuery(state.query).text
+	local remoteHits = if textQuery ~= "" and state.remoteQuery == textQuery then state.remoteHits else nil
 	local ranked = search.rankEntries(entries, state.query, remoteHits, state.scope)
 	state.matches = ranked.matches
 	state.totalMatches = ranked.totalMatches
@@ -638,15 +638,15 @@ local function scheduleRemoteSearch(state: SearchState, cx: BlockCx)
 		state.searchTimer:cancel()
 		state.searchTimer = nil
 	end
-	local trimmed = wiki.trim(state.query)
-	if trimmed == "" then
+	local textQuery = search.parseQuery(state.query).text
+	if textQuery == "" then
 		state.searchSerial += 1
 		state.remoteQuery = ""
 		state.remoteHits = nil
 		state.searching = false
 		return
 	end
-	if state.remoteQuery == trimmed and state.remoteHits ~= nil then
+	if state.remoteQuery == textQuery and state.remoteHits ~= nil then
 		state.searching = false
 		return
 	end
@@ -658,7 +658,7 @@ local function scheduleRemoteSearch(state: SearchState, cx: BlockCx)
 		if state.closed or serial ~= state.searchSerial or not isPaneAlive(cx.pane) then
 			return
 		end
-		wiki.run({ "search", "--json", "--limit", "50", "--", trimmed }, { timeout_ms = READ_MS, json = true }, function(value, err)
+		wiki.run({ "search", "--json", "--limit", "50", "--", textQuery }, { timeout_ms = READ_MS, json = true }, function(value, err)
 			if state.closed or serial ~= state.searchSerial or not isPaneAlive(cx.pane) then
 				return
 			end
@@ -668,7 +668,7 @@ local function scheduleRemoteSearch(state: SearchState, cx: BlockCx)
 				for _, hit in value :: { SearchHit } do
 					hitsMap[hit.id] = hit
 				end
-				state.remoteQuery = trimmed
+				state.remoteQuery = textQuery
 				state.remoteHits = hitsMap
 				recomputeSearch(state, cx, false)
 			end
@@ -941,7 +941,7 @@ local searchBlock: BlockDef<SearchState> = {
 			title = "Wiki",
 			icon = "search",
 			noun = "entries",
-			placeholder = "Search titles, aliases, tags, or text…",
+			placeholder = "Search titles, aliases, #tags, or text…",
 			query = state.query,
 			cursor = search.utf16Offset(state.query, state.cursor),
 			state = pickerState,

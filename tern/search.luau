@@ -24,6 +24,11 @@ export type ScopeSpec = {
 	count: number,
 }
 
+export type ParsedQuery = {
+	text: string,
+	tags: { string },
+}
+
 export type RankResult = {
 	matches: { RankedMatch },
 	scopeCounts: { [string]: number },
@@ -32,22 +37,26 @@ export type RankResult = {
 
 local M = {}
 
-local CANONICAL_TYPES = { "concept", "entity", "project", "investigation", "glossary" }
+local CANONICAL_TYPES = { "synthesis", "concept", "entity", "project", "investigation", "query", "glossary" }
 
 local TYPE_LABELS: { [string]: string } = {
+	synthesis = "Synthesis",
 	concept = "Concept",
 	entity = "Entity",
 	project = "Project",
 	investigation = "Investigation",
+	query = "Query",
 	glossary = "Glossary",
 }
 
 local TYPE_ICONS: { [string]: string } = {
 	all = "search",
+	synthesis = "layers",
 	concept = "lightbulb",
 	entity = "box",
 	project = "rocket",
 	investigation = "compass",
+	query = "help",
 	glossary = "list",
 }
 
@@ -169,6 +178,64 @@ end
 
 local function startsWith(s: string, prefix: string): boolean
 	return prefix ~= "" and string.sub(s, 1, #prefix) == prefix
+end
+
+-- Splits `#tag` and `tag:<name>` filter tokens out of `query`, keeping
+-- everything else as the free-text search string. Leading `#` is required so
+-- names like `c#` remain text.
+function M.parseQuery(query: string): ParsedQuery
+	local tags: { string } = {}
+	local seen: { [string]: boolean } = {}
+	local textParts: { string } = {}
+	for token in wiki.trim(query):gmatch("%S+") do
+		local rawTag = token:match("^#([%w][%w_%-%./]*)$")
+			or token:match("^[Tt][Aa][Gg]:([%w][%w_%-%./]*)$")
+		if rawTag then
+			local lower = string.lower(rawTag)
+			if not seen[lower] then
+				seen[lower] = true
+				table.insert(tags, lower)
+			end
+		else
+			table.insert(textParts, token)
+		end
+	end
+	return {
+		text = table.concat(textParts, " "),
+		tags = tags,
+	}
+end
+
+-- Matches all required `#tag` filters against `entry.tags` (exact or 2+ char
+-- prefix). Returns 0 if any filter misses, otherwise a tie-break score.
+local function matchTagFilters(entry: Info, filters: { string }): number
+	if #filters == 0 then
+		return 1
+	end
+	local tags = entry.tags
+	if not tags or #tags == 0 then
+		return 0
+	end
+	local total = 0
+	for _, wanted in filters do
+		local best = 0
+		for _, tag in tags do
+			local lower = string.lower(tag)
+			if lower == wanted then
+				best = 200
+				break
+			elseif #wanted >= 2 and startsWith(lower, wanted) then
+				if best < 100 then
+					best = 100
+				end
+			end
+		end
+		if best == 0 then
+			return 0
+		end
+		total += best
+	end
+	return total
 end
 
 -- Finds case-insensitive literal match ranges in `label`, returning merged
@@ -399,34 +466,46 @@ local function isDeprecated(entry: Info): boolean
 	return entry.status == "deprecated"
 end
 
+local function isSynthesis(entry: Info): boolean
+	return M.typeKey(entry.type) == "synthesis"
+end
+
 -- Ranks `entries` for `query` (merged with optional `remoteHits` keyed by entry id)
 -- and filters to `scope` ("all" or normalized type key). Always computes counts for
 -- every scope so the scope column stays accurate.
 function M.rankEntries(entries: { Info }, query: string, remoteHits: { [string]: SearchHit }?, scope: string): RankResult
-	local trimmed = wiki.trim(query)
+	local parsed = M.parseQuery(query)
+	local trimmed = parsed.text
 	local rawQuery = string.lower(trimmed)
 	local normQuery = M.normalize(trimmed)
 	local qWords = M.tokens(trimmed)
+	local hasTags = #parsed.tags > 0
 
 	local scopeCounts: { [string]: number } = {}
 	local totalMatches = 0
 	local matches: { RankedMatch } = {}
 
 	for _, entry in entries do
-		local score: number
+		local tagScore = matchTagFilters(entry, parsed.tags)
+		local score = 0
 		local matchedAlias: string? = nil
 		local snippet: string? = nil
 		local hits: { HitRange } = {}
 
-		if rawQuery == "" then
-			score = 1
-		else
-			local remoteHit = if remoteHits then remoteHits[entry.id] else nil
-			score, matchedAlias = scoreEntry(entry, rawQuery, normQuery, qWords, remoteHit)
-			if score > 0 then
-				hits = M.titleHits(entry.title, trimmed)
-				if remoteHit and remoteHit.snippet ~= "" and not redundantHeadingSnippet(remoteHit.snippet, entry.title) then
-					snippet = remoteHit.snippet
+		if tagScore > 0 then
+			if rawQuery == "" then
+				score = tagScore
+			else
+				local remoteHit = if remoteHits then remoteHits[entry.id] else nil
+				score, matchedAlias = scoreEntry(entry, rawQuery, normQuery, qWords, remoteHit)
+				if score > 0 then
+					if hasTags then
+						score += tagScore
+					end
+					hits = M.titleHits(entry.title, trimmed)
+					if remoteHit and remoteHit.snippet ~= "" and not redundantHeadingSnippet(remoteHit.snippet, entry.title) then
+						snippet = remoteHit.snippet
+					end
 				end
 			end
 		end
@@ -449,11 +528,11 @@ function M.rankEntries(entries: { Info }, query: string, remoteHits: { [string]:
 	end
 
 	table.sort(matches, function(a, b)
+		local ad, bd = isDeprecated(a.entry), isDeprecated(b.entry)
+		if ad ~= bd then
+			return not ad
+		end
 		if rawQuery ~= "" then
-			local ad, bd = isDeprecated(a.entry), isDeprecated(b.entry)
-			if ad ~= bd then
-				return not ad
-			end
 			if a.score ~= b.score then
 				return a.score > b.score
 			end
@@ -461,9 +540,13 @@ function M.rankEntries(entries: { Info }, query: string, remoteHits: { [string]:
 				return #a.entry.title < #b.entry.title
 			end
 		else
-			local ad, bd = isDeprecated(a.entry), isDeprecated(b.entry)
-			if ad ~= bd then
-				return not ad
+			if hasTags and a.score ~= b.score then
+				return a.score > b.score
+			end
+			-- Pin active Synthesis maps at the top when browsing without a text query.
+			local asyn, bsyn = isSynthesis(a.entry), isSynthesis(b.entry)
+			if asyn ~= bsyn then
+				return asyn
 			end
 		end
 		local at, bt = string.lower(a.entry.title), string.lower(b.entry.title)

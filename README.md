@@ -167,7 +167,7 @@ The Tern plugin searches unlocked private areas only through **Wiki: Look up pri
 ### Verifying in Tern
 
 - **Wiki: Review drafts** lists drafts and stale entries in a block.
-- **Wiki: Look up…** opens a ranked default-space search picker over the focused pane (matching titles, aliases, tags, descriptions, and full text, with type scopes and a live preview); choosing an entry opens it in a block beside the focused pane showing its text, trust, links both ways, and frontmatter.
+- **Wiki: Look up…** opens a ranked default-space search picker over the focused pane (matching titles, aliases, `#tag` / `tag:` filters, descriptions, and full text, with type scopes, pinned `Synthesis` maps when browsing, and a live preview); choosing an entry opens it in a block beside the focused pane showing its text, trust, links both ways, and frontmatter.
 - Entry and review blocks open beside the focused pane, in its tab.
 - In omp, recall draws as a folded **Recall** row naming the entries; opened, each title links to its entry file. Following a link to a default-space entry file opens the entry block; a link with a line, such as the block's Open file, opens the editor.
 - Both blocks verify and deprecate with `MEMORY_WIKI_HUMAN_CONFIRMED=1`: a click stands in for the terminal confirmation `wiki verify` asks for and records your `human` actor.

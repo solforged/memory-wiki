@@ -19,6 +19,7 @@ for (const key of [
   "ANTIGRAVITY_AGENT",
   "CLAUDECODE",
   "ANTHROPIC_BASE_URL",
+  "HERMES_AGENT",
   "PI_CODING_AGENT_DIR",
   "OMP_PROFILE",
 ]) {

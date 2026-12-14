@@ -47,7 +47,7 @@ export function isLoopbackUrl(url) {
 
 /** True when running inside a hosted-only agent harness environment. */
 export function isHostedAgentEnv(env = process.env) {
-  if (env.ANTIGRAVITY_AGENT) return true;
+  if (env.ANTIGRAVITY_AGENT || env.HERMES_AGENT) return true;
   if (env.CLAUDECODE && !isLoopbackUrl(env.ANTHROPIC_BASE_URL)) return true;
   return false;
 }
@@ -57,6 +57,7 @@ export function isAgentEnv(env = process.env) {
   return Boolean(
     env.ANTIGRAVITY_AGENT ||
     env.CLAUDECODE ||
+    env.HERMES_AGENT ||
     env.PI_CODING_AGENT_DIR ||
     env.OMP_PROFILE,
   );

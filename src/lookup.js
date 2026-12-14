@@ -224,7 +224,7 @@ export function formatRecallMarkdown(infos) {
  * start. Omits date-flipping staleness labels so midnight rollovers do not
  * invalidate the prompt cache.
  * @param {import("./bundle.js").NowPage[]} pages
- * @param {{ mode?: "cli" | "omp" }} [options]
+ * @param {{ mode?: "cli" | "tools" }} [options] `tools`: the harness has `wiki` and `wiki_capture` tools (omp, Hermes)
  */
 export function formatNowContext(pages, { mode = "cli" } = {}) {
   if (pages.length === 0) return "";
@@ -240,7 +240,7 @@ export function formatNowContext(pages, { mode = "cli" } = {}) {
       lines.push(`${page.ref} is over its ${page.limit}-byte limit and was cut off here.`, "");
     }
   }
-  if (mode === "omp") {
+  if (mode === "tools") {
     lines.push(
       "More of the memory-wiki is available on demand via the `wiki` tool (`lookup`, `search`, `show`, `recent`).",
       "When the user asks to remember something, corrects a fact, or introduces a durable term, host, tool, or project, record or update it with `wiki_capture` (or `op: \"now\"`) without asking first — check `show` before replacing a body, and fold narrow details into the owning entry instead of minting new files.",

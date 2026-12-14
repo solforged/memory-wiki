@@ -90,6 +90,8 @@ const SHELL_TOOLS = new Set([
   "eval",
   "run_workflow",
   "PowerShell",
+  "terminal",
+  "execute_code",
 ]);
 const FILE_EDIT_TOOLS = new Set([
   "write_file",
@@ -102,6 +104,7 @@ const FILE_EDIT_TOOLS = new Set([
   "MultiEdit",
   "NotebookEdit",
   "write",
+  "patch",
 ]);
 const FILE_BODY_KEYS = new Set([
   "Content",
@@ -122,7 +125,7 @@ const FILE_BODY_KEYS = new Set([
   "oldText",
   "newText",
 ]);
-const SEARCH_TOOLS = new Set(["Grep", "grep", "grep_search"]);
+const SEARCH_TOOLS = new Set(["Grep", "grep", "grep_search", "search_files"]);
 const SEARCH_BODY_KEYS = new Set(["pattern", "Query"]);
 
 /**

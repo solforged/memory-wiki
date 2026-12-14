@@ -243,6 +243,8 @@ test("defaultOnly and hosted-agent environment detection enforce CLI-level guard
     defaultOnly({ CLAUDECODE: "1", ANTHROPIC_BASE_URL: "https://api.anthropic.com" }),
     true,
   );
+  assert.equal(defaultOnly({ HERMES_AGENT: "true" }), true);
+  assert.equal(isAgentEnv({ HERMES_AGENT: "true" }), true);
   assert.equal(isHostedAgentEnv({ OMP_PROFILE: "private" }), false);
   assert.equal(isAgentEnv({ OMP_PROFILE: "private" }), true);
   assert.equal(isAgentEnv({}), false);

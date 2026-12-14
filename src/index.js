@@ -84,7 +84,13 @@ export {
   syncLaunchAgentStatus,
   uninstallSyncLaunchAgent,
 } from "./git-sync.js";
-export { handleAgyHook, handleClaudeHook, hookCacheDir, loadHookSession } from "./hooks.js";
+export {
+  handleAgyHook,
+  handleClaudeHook,
+  handleHermesHook,
+  hookCacheDir,
+  loadHookSession,
+} from "./hooks.js";
 export { init } from "./init.js";
 export { lint } from "./lint.js";
 export {

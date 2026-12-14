@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Idempotent installer for memory-wiki:
 // installs JS dependencies if missing, links the `wiki` CLI and shared Agent
-// Skill, bridges skill dirs when present, links omp/tern plugins when those
-// tools exist, and reports wiki/area status without ever creating sparsebundles.
+// Skill, bridges skill dirs when present, links the omp and Tern plugins and
+// the Hermes memory provider when those tools exist, and reports wiki/area
+// status without ever creating sparsebundles.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -158,7 +159,15 @@ if (ternBin) {
   report("skip", "tern plugin: memory-wiki", "tern not installed");
 }
 
-// 6. Report wiki root and private area status without ever creating sparsebundles.
+// 6. Link the Hermes Agent memory provider when Hermes is installed.
+if (which("hermes")) {
+  const hermesHome = process.env.HERMES_HOME?.trim() || path.join(home, ".hermes");
+  ensureLink(path.join(repo, "hermes"), path.join(hermesHome, "plugins", "memory-wiki"));
+} else {
+  report("skip", "hermes provider: memory-wiki", "hermes not installed");
+}
+
+// 7. Report wiki root and private area status without ever creating sparsebundles.
 const root = process.env.MEMORY_WIKI_HOME?.trim()
   ? path.resolve(process.env.MEMORY_WIKI_HOME.trim())
   : path.join(process.env.XDG_DATA_HOME || path.join(home, ".local", "share"), "memory-wiki");

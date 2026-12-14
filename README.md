@@ -7,6 +7,7 @@ A personal wiki that agents use as long-term memory. The wiki is an [Open Knowle
 | Library, `wiki` CLI, and harness hooks | `src/`, `bin/wiki.js` | Look up, search, capture, deprecate, review/verify, `now.md`, lint, private areas, and `agy`/`claude` lifecycle hooks |
 | Agent Skills | `skills/` | `memory-wiki`, `park`, and `wiki-sync` skills for Antigravity, Claude Code, Codex, and omp |
 | omp extension | `omp/extension.ts` | `now.md` in the cached system prompt, `wiki` and `wiki_capture` tools, `/wiki`, prompt recall, and local-model guards |
+| Hermes Agent memory provider | `hermes/` | `now.md` in the system prompt, `wiki` and `wiki_capture` tools, prompt recall, and private-area guards over the default space |
 | Tern plugin | `tern/` | Picker, entry and review blocks with Verify, recall IDs that open the entry block, lock and unlock commands, lookups for Carly |
 
 ## Install
@@ -14,7 +15,7 @@ A personal wiki that agents use as long-term memory. The wiki is an [Open Knowle
 Needs Node.js 22 or later. Private areas need macOS.
 
 ```sh
-node scripts/install.js        # installs deps, links wiki CLI, skill, omp, and Tern plugins
+node scripts/install.js        # installs deps, links wiki CLI, skills, omp and Tern plugins, Hermes provider
 wiki init                      # first machine only; other Macs clone your wiki repo instead
 ```
 
@@ -48,6 +49,19 @@ Add a `memory-wiki` entry to `~/.gemini/config/hooks.json` so Antigravity loads 
 ```
 
 Claude Code supports the same guardrails, `now.md` injection (clearing the recall cache on `compact`/`clear`), and prompt recall with `wiki hook claude` on `SessionStart`, `UserPromptSubmit`, and `PreToolUse` (matcher `Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob`). When Claude Code's OS sandbox is enabled, deny reads/writes to private-area mountpoints (`personal`, `work`, `.vaults`, `.memory-wiki.local.yml`), set `MEMORY_WIKI_DEFAULT_ONLY=1` in Claude's `env`, and allow writes to `~/.local/share/memory-wiki` so `wiki capture` can commit drafts.
+
+### Hermes Agent memory provider
+
+`scripts/install.js` links `hermes/` into `$HERMES_HOME/plugins/memory-wiki` (`~/.hermes` by default). Select it as the one external memory provider; Hermes's built-in `MEMORY.md`/`USER.md` keep working beside it:
+
+```sh
+hermes config set memory.provider memory-wiki    # then restart Hermes
+hermes memory status
+```
+
+The provider runs `node bin/wiki.js` from this checkout, so Node.js must be on Hermes's `PATH` (the desktop app bundles it). It puts `now.md` in the system prompt, recalls entries a prompt names once per session (a compressed, branched, or new conversation recalls afresh; Hermes shows a 🧠 memory-wiki line), and adds `wiki` and `wiki_capture` tools shaped like omp's, writing drafts as `hermes/<model>`. Every profile shares the one wiki.
+
+Hermes reads and writes the default space only, as hosted harnesses do: the provider runs the CLI with `MEMORY_WIKI_DEFAULT_ONLY=1`, the CLI treats `HERMES_AGENT` (which Hermes sets for its child processes) as a hosted harness, and a `pre_tool_call` hook blocks `wiki verify` and private-area paths in `terminal`, `execute_code`, file, and search tool calls.
 
 ## What the wiki holds
 
@@ -153,8 +167,9 @@ Exports encrypt to the public `age1...` recipient (no extra Touch ID prompt) and
 
 Across harnesses, private areas are open only to a model that runs on this machine (a provider listed in `local_providers` answering on loopback, with every configured auxiliary role also local in `omp`):
 
-- **Antigravity (`agy`) & Claude Code**: `PreToolUse` hooks block paths into private areas (including `..` traversals and ancestor-cwd relative paths), the wiki root while an area is unlocked, `wiki --area`, `wiki area unlock`, and `wiki verify`/`review`. The `wiki` CLI also enforces default-only access and blocks `verify`/`review` whenever hosted-agent environment variables (`ANTIGRAVITY_AGENT`, hosted `CLAUDECODE`) are present.
+- **Antigravity (`agy`) & Claude Code**: `PreToolUse` hooks block paths into private areas (including `..` traversals and ancestor-cwd relative paths), the wiki root while an area is unlocked, `wiki --area`, `wiki area unlock`, and `wiki verify`/`review`. The `wiki` CLI also enforces default-only access and blocks `verify`/`review` whenever hosted-agent environment variables (`ANTIGRAVITY_AGENT`, `HERMES_AGENT`, hosted `CLAUDECODE`) are present.
 - **omp**: enforces the same `tool_call` guards, refuses private reads/writes on hosted models, tracks session taint, and withholds context if a tainted session switches to a hosted model.
+- **Hermes Agent**: stays in the default space whatever model it runs, since gateways and auxiliary models can send context off the machine; its `pre_tool_call` hook applies the `agy`/Claude Code guards.
 
 These are guardrails for cooperative agents, not a sandbox:
 

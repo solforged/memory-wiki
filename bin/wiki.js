@@ -9,14 +9,15 @@ import { parseArgs } from "node:util";
 // on every PreToolUse invocation.
 if (process.argv[2] === "hook" && !process.argv.includes("--help") && !process.argv.includes("-h")) {
   const target = process.argv[3];
-  if (target !== "agy" && target !== "claude") {
-    process.stderr.write('wiki: hook expects "agy" or "claude"\nRun wiki --help for usage.\n');
+  if (target !== "agy" && target !== "claude" && target !== "hermes") {
+    process.stderr.write('wiki: hook expects "agy", "claude", or "hermes"\nRun wiki --help for usage.\n');
     process.exit(2);
   }
-  const [{ wikiRoot }, { handleAgyHook, handleClaudeHook }] = await Promise.all([
+  const [{ wikiRoot }, { handleAgyHook, handleClaudeHook, handleHermesHook }] = await Promise.all([
     import("../src/config.js"),
     import("../src/hooks.js"),
   ]);
+  const handle = { agy: handleAgyHook, claude: handleClaudeHook, hermes: handleHermesHook }[target];
   const raw = fs.readFileSync(0, "utf8").trim();
   let payload = {};
   if (raw) {
@@ -27,10 +28,7 @@ if (process.argv[2] === "hook" && !process.argv.includes("--help") && !process.a
       process.exit(0);
     }
   }
-  const root = wikiRoot();
-  const output =
-    target === "agy" ? handleAgyHook(payload, { root }) : handleClaudeHook(payload, { root });
-  process.stdout.write(`${JSON.stringify(output)}\n`);
+  process.stdout.write(`${JSON.stringify(handle(payload, { root: wikiRoot() }))}\n`);
   process.exit(0);
 }
 
@@ -76,7 +74,8 @@ Maintain
   area create|unlock|lock|restore|sync <name>
       lock: [--all] [--force] [--sync]   sync: [--remote URL|DIR] [--pull|--push] [--force]
       restore: [--from HOST|FILE] [--remote URL|DIR]
-  hook <agy|claude>    run a harness lifecycle hook (JSON on stdin -> stdout)
+  hook <agy|claude|hermes>
+                       run a harness lifecycle hook (JSON on stdin -> stdout)
   root                 print the wiki's directory
 
 Options
@@ -148,6 +147,7 @@ function inferActor(explicit, env = process.env) {
   if (env.MEMORY_WIKI_ACTOR?.trim()) return env.MEMORY_WIKI_ACTOR.trim();
   if (env.ANTIGRAVITY_AGENT) return "antigravity/cli";
   if (env.CLAUDECODE) return "claude-code/cli";
+  if (env.HERMES_AGENT) return "hermes/cli";
   if (env.PI_CODING_AGENT_DIR) return "pi/cli";
   if (env.OMP_PROFILE) return "omp/cli";
   return "";
@@ -179,9 +179,14 @@ async function main() {
   }
   if (command === "hook") {
     const [target] = rest;
-    if (target !== "agy" && target !== "claude") {
-      throw new UsageError('hook expects "agy" or "claude"');
+    if (target !== "agy" && target !== "claude" && target !== "hermes") {
+      throw new UsageError('hook expects "agy", "claude", or "hermes"');
     }
+    const handle = {
+      agy: wiki.handleAgyHook,
+      claude: wiki.handleClaudeHook,
+      hermes: wiki.handleHermesHook,
+    }[target];
     const raw = fs.readFileSync(0, "utf8").trim();
     let payload = {};
     if (raw) {
@@ -192,9 +197,7 @@ async function main() {
         return 0;
       }
     }
-    const output =
-      target === "agy" ? wiki.handleAgyHook(payload, { root }) : wiki.handleClaudeHook(payload, { root });
-    print(JSON.stringify(output));
+    print(JSON.stringify(handle(payload, { root })));
     return 0;
   }
   if (command === "init") {

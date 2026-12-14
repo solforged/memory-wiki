@@ -1,8 +1,9 @@
-// Lifecycle hook adapters for harnesses without an in-process extension API
-// (Antigravity CLI / `agy` and Claude Code). Both run hosted models, so hooks
-// read the default space only, block private-area access and `wiki verify`,
-// auto-allow clean read-only `wiki` commands, inject `now.md` at session start,
-// and perform deduplicated prompt recall once per user turn.
+// Lifecycle hook adapters for harnesses without a JavaScript extension API
+// (Antigravity CLI / `agy`, Claude Code, and the Hermes Agent memory provider).
+// All may run hosted models, so hooks read the default space only, block
+// private-area access and `wiki verify`, inject `now.md` at session start, and
+// perform deduplicated prompt recall once per user turn. `agy` and Claude Code
+// also auto-allow clean read-only `wiki` commands.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,6 +16,22 @@ const STATE_TTL_MS = 7 * 24 * 60 * 60_000;
 
 export function hookCacheDir(env = process.env) {
   return path.join(env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "memory-wiki", "hooks");
+}
+
+function hookSetup(options) {
+  const env = options.env ?? process.env;
+  const root = options.root ?? wikiRoot(env);
+  const exists = fs.existsSync(root);
+  return {
+    env,
+    root,
+    exists,
+    config:
+      options.config ??
+      (exists ? loadConfig(root) : { human: "human:user", areas: {}, localProviders: [], nowLimit: 2000 }),
+    cacheDir: options.cacheDir ?? hookCacheDir(env),
+    now: options.now ?? Date.now(),
+  };
 }
 
 function safeId(value) {
@@ -86,7 +103,7 @@ function recallForPrompt(root, config, prompt, sessionId, cacheDir, now, env, cw
   if (fresh.length === 0) return null;
   for (const info of fresh) state.recalled[info.id] = info.revision;
   saveHookSession(cacheDir, state.file, { recalled: state.recalled, cwd: cwd || state.cwd }, now);
-  return { text: formatRecall(fresh), markdown: formatRecallMarkdown(fresh) };
+  return { text: formatRecall(fresh), markdown: formatRecallMarkdown(fresh), count: fresh.length };
 }
 
 function checkToolGuard(root, config, toolName, args, cwd, home) {
@@ -108,12 +125,7 @@ function checkToolGuard(root, config, toolName, args, cwd, home) {
  * @param {{ root?: string, config?: import("./config.js").Config, env?: NodeJS.ProcessEnv, cacheDir?: string, now?: number, home?: string }} [options]
  */
 export function handleAgyHook(payload, options = {}) {
-  const env = options.env ?? process.env;
-  const root = options.root ?? wikiRoot(env);
-  const exists = fs.existsSync(root);
-  const config = options.config ?? (exists ? loadConfig(root) : { human: "human:user", areas: {}, localProviders: [], nowLimit: 2000 });
-  const cacheDir = options.cacheDir ?? hookCacheDir(env);
-  const now = options.now ?? Date.now();
+  const { env, root, exists, config, cacheDir, now } = hookSetup(options);
   const event = payload?.hookEventName ?? "";
   const sessionCwd =
     (typeof payload?.cwd === "string" && payload.cwd.trim()) ||
@@ -181,12 +193,7 @@ export function handleAgyHook(payload, options = {}) {
  * @param {{ root?: string, config?: import("./config.js").Config, env?: NodeJS.ProcessEnv, cacheDir?: string, now?: number, home?: string }} [options]
  */
 export function handleClaudeHook(payload, options = {}) {
-  const env = options.env ?? process.env;
-  const root = options.root ?? wikiRoot(env);
-  const exists = fs.existsSync(root);
-  const config = options.config ?? (exists ? loadConfig(root) : { human: "human:user", areas: {}, localProviders: [], nowLimit: 2000 });
-  const cacheDir = options.cacheDir ?? hookCacheDir(env);
-  const now = options.now ?? Date.now();
+  const { env, root, exists, config, cacheDir, now } = hookSetup(options);
   const event = payload?.hook_event_name ?? "";
 
   if (event === "SessionStart") {
@@ -240,6 +247,57 @@ export function handleClaudeHook(payload, options = {}) {
     }
     // Empty object defers to Claude Code's normal permission and sandbox rules.
     return {};
+  }
+
+  return {};
+}
+
+/**
+ * Hermes Agent memory-provider hook handler (`hermes/__init__.py`). Events:
+ * `system_prompt` -> `{ context }` (now.md, naming the provider's `wiki` and
+ * `wiki_capture` tools); `prefetch` with `prompt` and `session_id` ->
+ * `{ context, count }` for entries not yet recalled in that session;
+ * `pre_tool_call` with `tool_name`, `args`, and `cwd` -> a Hermes
+ * `{ action: "block", message }` directive. Anything else returns `{}`.
+ * @param {Record<string, any>} payload parsed stdin JSON
+ * @param {{ root?: string, config?: import("./config.js").Config, env?: NodeJS.ProcessEnv, cacheDir?: string, now?: number, home?: string }} [options]
+ */
+export function handleHermesHook(payload, options = {}) {
+  const { env, root, exists, config, cacheDir, now } = hookSetup(options);
+  const event = payload?.event ?? "";
+
+  if (event === "system_prompt") {
+    if (!exists) return {};
+    const text = formatNowContext(readNow(root, config, { areas: ["default"], now, env }), {
+      mode: "tools",
+    });
+    return text ? { context: text } : {};
+  }
+
+  if (event === "prefetch") {
+    // Hermes gives compressed, branched, and new conversations a new session id, so they recall afresh.
+    const recalled = recallForPrompt(
+      root,
+      config,
+      payload?.prompt,
+      `hermes-${payload?.session_id || "default"}`,
+      cacheDir,
+      now,
+      env,
+    );
+    return recalled ? { context: recalled.text, count: recalled.count } : {};
+  }
+
+  if (event === "pre_tool_call") {
+    const denied = checkToolGuard(
+      root,
+      config,
+      payload?.tool_name ?? "",
+      payload?.args ?? {},
+      payload?.cwd || process.cwd(),
+      options.home,
+    );
+    return denied ? { action: "block", message: denied } : {};
   }
 
   return {};

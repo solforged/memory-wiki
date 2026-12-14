@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { handleAgyHook, handleClaudeHook, loadHookSession } from "../src/hooks.js";
+import { handleAgyHook, handleClaudeHook, handleHermesHook, loadHookSession } from "../src/hooks.js";
 import { NOW, concept, tempWiki, write } from "./helpers.js";
 
 const BIN = fileURLToPath(new URL("../bin/wiki.js", import.meta.url));
@@ -327,6 +327,45 @@ test("claude hooks mirror guardrails, prompt recall, pass-through, and compactio
     ).hookSpecificOutput.permissionDecision,
     "deny",
   );
+});
+
+test("hermes hooks put now.md and the tool names in the system prompt, recall once per session, and block private access", (t) => {
+  const { root, config } = tempWiki(
+    t,
+    {
+      "now.md": '---\nstale_after: "2026-12-01"\n---\n\n* Active focus.\n',
+      "concepts/prr.md": concept("type: Concept\ntitle: PRR\ndescription: Launch gate."),
+    },
+    { areas: { work: { passphrase: ["true"] } } },
+  );
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "memory-wiki-hermes-cache-"));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+  const opts = { root, config, cacheDir, now: NOW.getTime() };
+
+  const prompt = handleHermesHook({ event: "system_prompt" }, opts).context;
+  assert.match(prompt, /Active focus/);
+  assert.match(prompt, /`wiki_capture`/);
+
+  const first = handleHermesHook({ event: "prefetch", session_id: "s1", prompt: "Check PRR" }, opts);
+  assert.match(first.context, /PRR.*Launch gate/);
+  assert.equal(first.count, 1);
+  assert.deepEqual(handleHermesHook({ event: "prefetch", session_id: "s1", prompt: "PRR again" }, opts), {});
+  // A compressed or new conversation arrives under a new session id and recalls afresh.
+  assert.equal(handleHermesHook({ event: "prefetch", session_id: "s2", prompt: "PRR" }, opts).count, 1);
+
+  const guard = (tool_name, args, cwd) =>
+    handleHermesHook({ event: "pre_tool_call", tool_name, args, cwd }, opts);
+  assert.equal(guard("terminal", { command: "wiki verify concepts/prr" }).action, "block");
+  assert.equal(guard("terminal", { command: "wiki lookup x --area work" }).action, "block");
+  assert.equal(guard("execute_code", { code: `open("${root}/work/notes.md").read()` }).action, "block");
+  assert.equal(guard("read_file", { path: "notes.md" }, `${root}/work`).action, "block");
+  assert.deepEqual(guard("terminal", { command: "git status" }), {});
+  // Edit bodies and search patterns may mention the wiki without tripping the guard.
+  assert.deepEqual(
+    guard("patch", { path: "/Users/ada/src/dotfiles/notes.md", old_string: "a", new_string: `${root}/work` }),
+    {},
+  );
+  assert.deepEqual(guard("search_files", { pattern: "wiki verify", path: "/Users/ada/src/memory-wiki" }), {});
 });
 
 test("CLI prints search snippets, supports tag-only search, status, context, and hook agy", (t) => {

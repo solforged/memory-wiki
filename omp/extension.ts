@@ -168,7 +168,7 @@ export default function memoryWiki(pi: ExtensionAPI) {
       allLocal(ctx) && unlockedHere.size > 0 ? ["default", ...unlockedHere] : ["default"];
     const nowPages = wiki.readNow(root, settings, { areas });
     if (nowPages.some((page) => page.area !== "default")) touchPrivate();
-    const nowSection = wiki.formatNowContext(nowPages, { mode: "omp" });
+    const nowSection = wiki.formatNowContext(nowPages, { mode: "tools" });
     const systemPrompt = nowSection
       ? Array.isArray(event.systemPrompt)
         ? [...event.systemPrompt, nowSection]

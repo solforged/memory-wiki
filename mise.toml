@@ -1,0 +1,20 @@
+# memory-wiki toolchain: Node for the CLI and tests, oxlint, age for the
+# private-area sync tests, and Bun to build the Obsidian plugin.
+
+[tools]
+node = "lts"
+oxlint = "latest"
+age = "latest"
+bun = "latest"
+
+[tasks.install]
+description = "Install dependencies and link the wiki CLI, skills, and harness plugins"
+run = "node scripts/install.js"
+
+[tasks.lint]
+description = "Lint JavaScript and TypeScript with oxlint"
+run = "npm run lint"
+
+[tasks.test]
+description = "Run the full test suite, including the macOS sparsebundle test"
+run = "npm test"

@@ -200,9 +200,11 @@ Override defaults per host in `.memory-wiki.local.yml` (`dream.role`, `dream.rem
 
 ## Develop
 
+Toolchains come from `mise.toml` (Node.js, oxlint, `age` for the area-sync tests, Bun for the Obsidian plugin):
+
 ```sh
-nix flake check # lint + sandbox-safe unit tests
-nix build       # packages wiki CLI, libexec wrappers, and skills
-npm test        # full suite, including a macOS encrypted sparsebundle test
-npm run lint
+mise install
+mise run install   # node scripts/install.js
+mise run test      # full suite, including a macOS encrypted sparsebundle test
+mise run lint
 ```

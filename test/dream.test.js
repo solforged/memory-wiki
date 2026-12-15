@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -569,6 +570,100 @@ test("harvestTranscripts parses Claude Code sessions, follows active branch, red
   assert.doesNotMatch(
     res.digestText,
     /sk-proj-|HIDDEN_REMINDER|ABANDONED_CLAUDE_BRANCH|HIDDEN_THINK|RAW_TOOL_RESULT|SIDECHAIN_NOISE|API_ERROR_NOISE|SUBAGENT_SHOULD_NOT_APPEAR/,
+  );
+});
+
+test("harvestTranscripts reads Hermes sessions a person held, each message once, including turns still in the WAL", (t) => {
+  const { root, config } = tempWiki(t, {}, { areas: { work: { passphrase: ["true"] } } });
+  const hermesHome = path.join(makeTempDir(t, "dream-hermes-home-"), ".hermes");
+  fs.mkdirSync(path.join(hermesHome, "profiles", "research"), { recursive: true });
+  // The state.db columns the harvester reads; each writer stays open, as a running Hermes does.
+  const open = (file) => {
+    const db = new DatabaseSync(file);
+    t.after(() => db.close());
+    db.exec(`PRAGMA journal_mode = WAL;
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL, chat_type TEXT, cwd TEXT, title TEXT,
+        hidden INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL,
+        content TEXT, timestamp REAL NOT NULL, active INTEGER NOT NULL DEFAULT 1, compacted INTEGER NOT NULL DEFAULT 0,
+        _compressed_summary INTEGER NOT NULL DEFAULT 0, display_kind TEXT, message_uid TEXT);`);
+    const session = db.prepare("INSERT INTO sessions (id, source, chat_type, cwd, title, hidden) VALUES (?, ?, ?, ?, ?, ?)");
+    const message = db.prepare(
+      "INSERT INTO messages (session_id, role, content, timestamp, active, compacted, _compressed_summary, display_kind, message_uid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    return {
+      session: (id, source, { chatType = null, cwd = null, title = null, hidden = 0 } = {}) =>
+        session.run(id, source, chatType, cwd, title, hidden),
+      message: (sessionId, role, content, iso, { active = 1, compacted = 0, summary = 0, kind = null, uid = null } = {}) =>
+        message.run(sessionId, role, content, Date.parse(iso) / 1000, active, compacted, summary, kind, uid),
+    };
+  };
+
+  const main = open(path.join(hermesHome, "state.db"));
+  main.session("cli-1", "cli", { cwd: "/Users/tester/src/xi", title: "Xi sandbox" });
+  main.message("cli-1", "user", "OLD_TURN", "2026-11-01T10:00:00Z");
+  main.message(
+    "cli-1",
+    "user",
+    "[Sat 2026-11-21 10:00:00 PST] Sandbox xi with Bubblewrap.<memory-context>RECALLED_WIKI</memory-context>",
+    "2026-11-21T10:00:00Z",
+    { uid: "u1" },
+  );
+  main.message("cli-1", "assistant", "", "2026-11-21T10:00:30Z");
+  main.message("cli-1", "assistant", "Planned the bwrap profile.", "2026-11-21T10:01:00Z", { active: 0, compacted: 1 });
+  main.message("cli-1", "assistant", "REWOUND_TURN", "2026-11-21T10:02:00Z", { active: 0 });
+  main.message("cli-1", "user", "COMPRESSION_SUMMARY", "2026-11-21T10:03:00Z", { summary: 1 });
+  main.message("cli-1", "user", "[System: Your previous response was truncated RUNTIME_NUDGE", "2026-11-21T10:04:00Z");
+  main.message("cli-1", "assistant", "MODEL_SWITCH_NOTICE", "2026-11-21T10:05:00Z", { kind: "model_switch" });
+  // A compressed continuation carries a copy of the earlier ask under the same uid.
+  main.session("cli-2", "cli", { cwd: "/Users/tester/src/xi", title: "Xi sandbox" });
+  main.message("cli-2", "user", "[Sat 2026-11-21 10:00:00 PST] Sandbox xi with Bubblewrap.", "2026-11-21T10:00:00Z", { uid: "u1" });
+  main.message("cli-2", "user", "Keep the worktree isolated.", "2026-11-21T10:06:00Z", { uid: "u2" });
+  main.session("tg-dm", "telegram", { chatType: "dm" });
+  main.message("tg-dm", "user", "Remind me about Glossa.", "2026-11-21T10:07:00Z");
+  for (const [id, source, options, text] of [
+    ["sub-1", "subagent", {}, "SUBAGENT_TURN"],
+    ["cron-1", "cron", {}, "CRON_TURN"],
+    ["tg-group", "telegram", { chatType: "group" }, "GROUP_CHAT_TURN"],
+    ["hidden-1", "cli", { hidden: 1 }, "HIDDEN_SESSION_TURN"],
+    ["private-1", "cli", { cwd: `${root}/work` }, "PRIVATE_CWD_TURN"],
+  ]) {
+    main.session(id, source, options);
+    main.message(id, "user", text, "2026-11-21T10:08:00Z");
+  }
+  const research = open(path.join(hermesHome, "profiles", "research", "state.db"));
+  research.session("research-1", "cli");
+  research.message("research-1", "user", "Survey OKF readers.", "2026-11-21T10:09:00Z");
+
+  // Nothing has been checkpointed: state.db itself looks untouched since the last run, its WAL does not.
+  const stale = new Date("2026-11-10T00:00:00Z");
+  const fresh = new Date("2026-11-21T11:00:00Z");
+  for (const dir of [hermesHome, path.join(hermesHome, "profiles", "research")]) {
+    fs.utimesSync(path.join(dir, "state.db"), stale, stale);
+    fs.utimesSync(path.join(dir, "state.db-wal"), fresh, fresh);
+  }
+
+  const res = harvestTranscripts(
+    root,
+    config,
+    {},
+    { now: Date.parse("2026-11-21T12:00:00Z"), home: hermesHome, sourceDirs: { hermes: [hermesHome] } },
+  );
+
+  assert.deepEqual(res.sessions.map((s) => `${s.source}/${s.sessionId}`).sort(), [
+    "hermes/cli-1",
+    "hermes/cli-2",
+    "hermes/research-1",
+    "hermes/tg-dm",
+  ]);
+  assert.equal(res.skippedExcluded, 1);
+  assert.equal(res.digestText.match(/USER \[2026-11-21 10:00Z\]: Sandbox xi with Bubblewrap\.\n/g)?.length, 1);
+  for (const text of ["Planned the bwrap profile.", "Keep the worktree isolated.", "Remind me about Glossa.", "Survey OKF readers."]) {
+    assert.ok(res.digestText.includes(text), text);
+  }
+  assert.doesNotMatch(
+    res.digestText,
+    /OLD_TURN|RECALLED_WIKI|REWOUND_TURN|COMPRESSION_SUMMARY|RUNTIME_NUDGE|MODEL_SWITCH_NOTICE|SUBAGENT_TURN|CRON_TURN|GROUP_CHAT_TURN|HIDDEN_SESSION_TURN|PRIVATE_CWD_TURN|\[Sat /,
   );
 });
 

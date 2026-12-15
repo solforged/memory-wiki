@@ -1,7 +1,7 @@
-// Multi-harness transcript harvester (Pi, omp, Claude Code, Antigravity) and
-// state store. Strips tool outputs, thinking, images, and recalled wiki blocks;
-// redacts credential-like tokens; drops tainted or excluded sessions; and packs
-// a bounded per-project digest.
+// Multi-harness transcript harvester (Pi, omp, Claude Code, Antigravity, Hermes
+// Agent) and state store. Strips tool outputs, thinking, images, and recalled
+// wiki blocks; redacts credential-like tokens; drops tainted or excluded
+// sessions; and packs a bounded per-project digest.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +19,35 @@ const MAX_RUN_HISTORY = 20;
 const TAINT_TYPES = new Set(["memory-private", "memory-wiki.private", "llm-wiki.private"]);
 const TRIVIAL_USER =
   /^(ok|okay|k|yes|y|no|n|yep|nope|thanks|thank you|thx|ty|cool|nice|sure|got it|sounds good|lgtm|continue|go ahead|do it)[.!?]*$/i;
+// Hermes sessions that no person typed into: delegated children and scheduled runs.
+const HERMES_AUTOMATED_SOURCES = ["subagent", "cron", "kanban"];
+// Runtime rows Hermes stores in the user role (agent/conversation_compression_scaffolding.py).
+const HERMES_RUNTIME_USER_PREFIXES = [
+  "[System: Your previous response was truncated",
+  "[System: The previous response was cut off",
+  "[System: Your previous tool call",
+  "[Your active task list was preserved across context compression]",
+  "[IMPORTANT: Background process ",
+];
+// A gateway's "[Mon 2026-12-14 15:04:05 PST] " or "[2026-12-14T…] " stamp (gateway/message_timestamps.py).
+const HERMES_TIMESTAMP_PREFIX =
+  /^\[(?:[A-Z][a-z]{2} \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?: [A-Za-z0-9_+\-/:]+)?|\d{4}-\d{2}-\d{2}T[^\]]+)\]\s*/;
+const MEMORY_CONTEXT_BLOCK = /<memory-context>[\s\S]*?<\/memory-context>/g;
+// The rows a Hermes session shows: live or compaction-archived, never rewound turns, compression
+// summaries, or runtime notices (every display_kind), from sessions a person held one to one.
+const HERMES_TURNS_SQL = `
+  SELECT m.session_id AS sessionId, s.cwd AS cwd, s.title AS title, m.role AS role,
+         m.content AS content, m.timestamp AS timestamp, m.message_uid AS uid
+  FROM messages m JOIN sessions s ON s.id = m.session_id
+  WHERE m.timestamp > ?
+    AND m.role IN ('user', 'assistant')
+    AND (m.active = 1 OR m.compacted = 1)
+    AND m._compressed_summary = 0
+    AND m.display_kind IS NULL
+    AND s.hidden = 0
+    AND s.source NOT IN (${HERMES_AUTOMATED_SOURCES.map(() => "?").join(", ")})
+    AND COALESCE(s.chat_type, 'dm') = 'dm'
+  ORDER BY m.timestamp, m.id`;
 
 export const dreamCacheDir = (env = process.env) =>
   path.join(env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "memory-wiki", "dream");
@@ -99,6 +128,25 @@ function listJsonlFiles(rootDir, isAgy) {
   return found;
 }
 
+/** `state.db` of a Hermes home and of each profile under it. */
+function listHermesDatabases(hermesRoot) {
+  const homes = [hermesRoot];
+  try {
+    for (const entry of fs.readdirSync(path.join(hermesRoot, "profiles"), { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.name.startsWith(".")) homes.push(path.join(hermesRoot, "profiles", entry.name));
+    }
+  } catch {
+    // no profiles
+  }
+  return homes.map((dir) => path.join(dir, "state.db")).filter((file) => fs.existsSync(file));
+}
+
+function hermesRoot(env, home) {
+  if (!env.HERMES_HOME) return path.join(home, ".hermes");
+  const profileHome = path.resolve(expandHome(env.HERMES_HOME, home));
+  return path.basename(path.dirname(profileHome)) === "profiles" ? path.dirname(path.dirname(profileHome)) : profileHome;
+}
+
 function discoverFiles({ home, env, sourceDirs }) {
   const dirsBySource = sourceDirs ?? {
     pi: [
@@ -109,12 +157,14 @@ function discoverFiles({ home, env, sourceDirs }) {
     omp: [path.join(home, ".omp", "agent", "sessions")],
     claude: [path.join(env.CLAUDE_CONFIG_DIR || path.join(home, ".claude"), "projects")],
     agy: [path.join(home, ".gemini", "antigravity-cli", "brain")],
+    hermes: [hermesRoot(env, home)],
   };
   const seen = new Set();
   const files = [];
   for (const [source, dirs] of Object.entries(dirsBySource)) {
     for (const dir of dirs) {
-      for (const candidate of listJsonlFiles(dir, source === "agy")) {
+      const candidates = source === "hermes" ? listHermesDatabases(dir) : listJsonlFiles(dir, source === "agy");
+      for (const candidate of candidates) {
         let real;
         try {
           real = fs.realpathSync(candidate);
@@ -317,6 +367,50 @@ function parseClaudeSession(filePath, sinceMs, { root, areas, home }) {
   return { skip: null, source: "claude", sessionId, cwd, title, turns, maxTs };
 }
 
+function hermesUserText(raw) {
+  let text = String(raw ?? "");
+  while (HERMES_TIMESTAMP_PREFIX.test(text)) text = text.replace(HERMES_TIMESTAMP_PREFIX, "");
+  text = text.replace(MEMORY_CONTEXT_BLOCK, "").trim();
+  return HERMES_RUNTIME_USER_PREFIXES.some((prefix) => text.startsWith(prefix)) ? "" : text;
+}
+
+/** Every session in a Hermes `state.db` with turns after `sinceMs`, each logical message once. */
+function parseHermesDatabase(dbPath, sinceMs) {
+  // Loaded here so other wiki commands never pay for node:sqlite.
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5_000 });
+  let rows;
+  try {
+    rows = db.prepare(HERMES_TURNS_SQL).all(sinceMs / 1000, ...HERMES_AUTOMATED_SOURCES);
+  } finally {
+    db.close();
+  }
+  const seen = new Set();
+  const sessions = new Map();
+  for (const row of rows) {
+    // A branched or compressed continuation carries copies of earlier rows under their uids.
+    if (row.uid) {
+      if (seen.has(row.uid)) continue;
+      seen.add(row.uid);
+    }
+    const text = row.role === "user" ? hermesUserText(row.content) : String(row.content ?? "").trim();
+    if (!text) continue;
+    let session = sessions.get(row.sessionId);
+    if (!session) {
+      session = { skip: null, source: "hermes", sessionId: row.sessionId, cwd: row.cwd ?? "", title: row.title ?? "", turns: [], maxTs: 0 };
+      sessions.set(row.sessionId, session);
+    }
+    const ts = Math.round(row.timestamp * 1000);
+    session.maxTs = Math.max(session.maxTs, ts);
+    session.turns.push({
+      role: row.role,
+      text: condense(text, row.role === "user" ? MAX_USER_CHARS : MAX_ASSISTANT_CHARS),
+      ts,
+    });
+  }
+  return [...sessions.values()];
+}
+
 function parseAgySession(filePath, sinceMs, { root, areas, home, hookCache }) {
   const sessionId = path.basename(path.dirname(path.dirname(path.dirname(filePath))));
   const cwd = hookCache ? loadHookSession(hookCache, sessionId).cwd : "";
@@ -460,51 +554,61 @@ export function harvestTranscripts(
   let scannedFiles = 0;
 
   for (const item of discovered) {
+    const isDatabase = item.source === "hermes";
     let stat;
+    let mtimeMs;
     try {
       stat = fs.statSync(item.path);
+      // Hermes writes to the WAL file until a checkpoint touches state.db.
+      const wal = isDatabase ? fs.statSync(`${item.path}-wal`, { throwIfNoEntry: false }) : null;
+      mtimeMs = Math.max(stat.mtimeMs, wal?.mtimeMs ?? 0);
     } catch {
       continue;
     }
-    if (stat.size === 0 || stat.size > MAX_FILE_BYTES || stat.mtimeMs <= sinceMs) continue;
+    if (stat.size === 0 || (!isDatabase && stat.size > MAX_FILE_BYTES) || mtimeMs <= sinceMs) continue;
     scannedFiles++;
 
-    let parsed;
+    let parsedSessions;
     try {
-      parsed =
-        item.source === "agy"
-          ? parseAgySession(item.path, sinceMs, { root, areas, home, hookCache })
-          : item.source === "claude"
-            ? parseClaudeSession(item.path, sinceMs, { root, areas, home })
-            : parseTreeSession(item.path, item.source, sinceMs);
+      parsedSessions = isDatabase
+        ? parseHermesDatabase(item.path, sinceMs)
+        : [
+            item.source === "agy"
+              ? parseAgySession(item.path, sinceMs, { root, areas, home, hookCache })
+              : item.source === "claude"
+                ? parseClaudeSession(item.path, sinceMs, { root, areas, home })
+                : parseTreeSession(item.path, item.source, sinceMs),
+          ];
     } catch {
       continue;
     }
-    if (parsed.skip === "tainted") {
-      skippedTainted++;
-      continue;
-    }
-    if (parsed.skip) continue;
-    if (isExcluded(parsed.cwd, config.dream.excludePaths, root, areas, home)) {
-      skippedExcluded++;
-      continue;
-    }
-    if (
-      areas.length > 0 &&
-      parsed.turns.some((t) => privateReference(t.text, { root, areas, mounted: [], cwd: parsed.cwd || "", home }))
-    ) {
-      skippedTainted++;
-      continue;
-    }
+    for (const parsed of parsedSessions) {
+      if (parsed.skip === "tainted") {
+        skippedTainted++;
+        continue;
+      }
+      if (parsed.skip) continue;
+      if (isExcluded(parsed.cwd, config.dream.excludePaths, root, areas, home)) {
+        skippedExcluded++;
+        continue;
+      }
+      if (
+        areas.length > 0 &&
+        parsed.turns.some((t) => privateReference(t.text, { root, areas, mounted: [], cwd: parsed.cwd || "", home }))
+      ) {
+        skippedTainted++;
+        continue;
+      }
 
-    const userTurns = parsed.turns.filter((t) => t.role === "user");
-    if (userTurns.length === 0) continue;
-    sessions.push({
-      ...(host ? { host } : {}),
-      ...parsed,
-      path: item.path,
-      maxTs: parsed.maxTs || stat.mtimeMs,
-    });
+      const userTurns = parsed.turns.filter((t) => t.role === "user");
+      if (userTurns.length === 0) continue;
+      sessions.push({
+        ...(host ? { host } : {}),
+        ...parsed,
+        path: item.path,
+        maxTs: parsed.maxTs || mtimeMs,
+      });
+    }
   }
 
   const { totalUserTurns, substantiveTurns } = countSubstantiveTurns(sessions);

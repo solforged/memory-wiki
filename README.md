@@ -12,7 +12,7 @@ A personal wiki that agents use as long-term memory. The wiki is an [Open Knowle
 
 ## Install
 
-Needs Node.js 22 or later. Private areas need macOS.
+Needs Node.js 22.13 or later. Private areas need macOS.
 
 ```sh
 node scripts/install.js        # installs deps, links wiki CLI, skills, omp and Tern plugins, Hermes provider
@@ -59,7 +59,7 @@ hermes config set memory.provider memory-wiki    # then restart Hermes
 hermes memory status
 ```
 
-The provider runs `node bin/wiki.js` from this checkout, so Node.js must be on Hermes's `PATH` (the desktop app bundles it). It puts `now.md` in the system prompt, recalls entries a prompt names once per session (a compressed, branched, or new conversation recalls afresh; Hermes shows a 🧠 memory-wiki line), and adds `wiki` and `wiki_capture` tools shaped like omp's, writing drafts as `hermes/<model>`. Every profile shares the one wiki.
+The provider runs `node bin/wiki.js` from this checkout, so Node.js must be on Hermes's `PATH` (the desktop app bundles it). It puts `now.md` in the system prompt, recalls entries a prompt names once per session (a compressed, branched, or new conversation recalls afresh; Hermes shows a 🧠 memory-wiki line), and adds `wiki` and `wiki_capture` tools shaped like omp's, writing drafts as `hermes/<model>`. Every profile shares the one wiki. `wiki dream` harvests the turns of every profile's local and direct-message sessions from its `state.db`, leaving out subagent, cron, and kanban runs, group chats, hidden sessions, rewound turns, compression summaries, and runtime notices.
 
 Hermes reads and writes the default space only, as hosted harnesses do: the provider runs the CLI with `MEMORY_WIKI_DEFAULT_ONLY=1`, the CLI treats `HERMES_AGENT` (which Hermes sets for its child processes) as a hosted harness, and a `pre_tool_call` hook blocks `wiki verify` and private-area paths in `terminal`, `execute_code`, file, and search tool calls.
 
@@ -191,7 +191,7 @@ An agent that can click a block's buttons can therefore verify too, as can an ag
 
 ## Overnight dreaming (`wiki dream`)
 
-`wiki dream` runs a single-pass off-hours consolidation over the default space (`MEMORY_WIKI_DEFAULT_ONLY=1`): it incrementally harvests non-tainted `omp`, Claude Code, Antigravity, and legacy Pi transcripts, redacts credential-like tokens, checks local `~/src/*` source drift and `wiki lint`, exits at zero cost on quiet nights, calls `omp --print --no-session --no-tools --no-extensions --no-skills --no-rules --no-context-files --no-title` (default `openai-codex/gpt-6.1-terra`), and applies validated draft writes, `now.md` refreshes (when missing or stale), and atomic commits.
+`wiki dream` runs a single-pass off-hours consolidation over the default space (`MEMORY_WIKI_DEFAULT_ONLY=1`): it incrementally harvests non-tainted `omp`, Claude Code, Antigravity, Hermes Agent, and legacy Pi transcripts, redacts credential-like tokens, checks local `~/src/*` source drift and `wiki lint`, exits at zero cost on quiet nights, calls `omp --print --no-session --no-tools --no-extensions --no-skills --no-rules --no-context-files --no-title` (default `openai-codex/gpt-6.1-terra`), and applies validated draft writes, `now.md` refreshes (when missing or stale), and atomic commits.
 
 ```sh
 wiki dream --dry-run --days 7   # preview consolidation over the past week without writing

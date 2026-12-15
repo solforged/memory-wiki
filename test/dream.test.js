@@ -12,6 +12,7 @@ import {
   DREAM_REF_PREFIX,
   LOCAL_CONFIG_FILE,
   buildDreamContext,
+  buildDreamPrompts,
   capture,
   concepts,
   dreamStatus,
@@ -233,6 +234,7 @@ test("buildDreamContext detects local repo source drift and short-circuits quiet
       `type: Entity\ntitle: Helper\ndescription: Helper tool.\nstatus: stable`,
       "Used by [Demo](../projects/demo.md).\n",
     ),
+    "entities/ada.md": concept("type: Entity\ntitle: Ada\ndescription: The user.\nx-memory-wiki-profile: true"),
   });
   config.dream.repoRoots = [reposDir];
 
@@ -242,6 +244,9 @@ test("buildDreamContext detects local repo source drift and short-circuits quiet
   const quiet = buildDreamContext(root, config, emptyHarvest, recentState, { now: NOW.getTime() });
   assert.equal(quiet.driftedSources.length, 0);
   assert.equal(quiet.hasActionableWork, false);
+  // The profile is always pre-loaded, so the pass may fold what it learns about the user into its body.
+  assert.deepEqual(quiet.preloaded.map(({ id, reason }) => [id, reason]), [["entities/ada", "profile"]]);
+  assert.match(buildDreamPrompts(quiet, emptyHarvest, config).system, /entities\/ada \[PROFILE\] is the user's profile/);
 
   fs.writeFileSync(path.join(demoRepo, "README.md"), "# Demo\n\nUpdated architecture using Rust.\n");
   run("git", ["-C", demoRepo, "add", "README.md"]);

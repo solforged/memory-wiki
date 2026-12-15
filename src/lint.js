@@ -2,7 +2,7 @@
 // maintainer wants to hear about (stale, broken, ambiguous) as warnings.
 import fs from "node:fs";
 import path from "node:path";
-import { NOW_FILE, areaOf, scan } from "./bundle.js";
+import { NOW_FILE, PROFILE_KEY, areaOf, scan } from "./bundle.js";
 import { NOW_LIMIT, TYPE_DIRS } from "./config.js";
 import { extractLinks, pathFields, resolveTarget } from "./links.js";
 import { normalizeKey } from "./lookup.js";
@@ -180,6 +180,14 @@ export function lint(root, config, { areas = ["default"], now = Date.now(), env 
       if (other && other !== file.rel) add("warning", file.rel, `"${name}" also names ${other}`);
       else named.set(key, file.rel);
     }
+    if (Object.hasOwn(fm, PROFILE_KEY) && fm[PROFILE_KEY] !== true) {
+      add("warning", file.rel, `${PROFILE_KEY} is ${JSON.stringify(fm[PROFILE_KEY])}; only true marks the user's profile`);
+    }
+  }
+
+  const [profile, ...otherProfiles] = files.filter((file) => file.profile && file.status.status !== "deprecated");
+  for (const file of otherProfiles) {
+    add("warning", file.rel, `${PROFILE_KEY} also marks ${profile.rel}, which is the user's profile`);
   }
 
   for (const file of files) {

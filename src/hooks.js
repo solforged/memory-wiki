@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { concepts, describe, isMounted, readNow } from "./bundle.js";
+import { concepts, describe, findProfile, isMounted, readNow } from "./bundle.js";
 import { loadConfig, wikiRoot } from "./config.js";
 import { formatNowContext, formatRecall, formatRecallMarkdown, recall } from "./lookup.js";
 import { isSafeReadOnlyWikiCommand, privateReference, runsVerify, toolGuardText } from "./policy.js";
@@ -32,6 +32,13 @@ function hookSetup(options) {
     cacheDir: options.cacheDir ?? hookCacheDir(env),
     now: options.now ?? Date.now(),
   };
+}
+
+/** now.md and the profile pointer for a session's first context, default space only. */
+function sessionContext(root, config, now, env, mode) {
+  const pages = readNow(root, config, { areas: ["default"], now, env });
+  const profile = findProfile(concepts(root, config, { areas: ["default"], env }))?.id;
+  return formatNowContext(pages, { mode, profile });
 }
 
 function safeId(value) {
@@ -137,7 +144,7 @@ export function handleAgyHook(payload, options = {}) {
       recordSessionCwd(cacheDir, payload.conversationId, sessionCwd, now);
     }
     if (!exists) return {};
-    const text = formatNowContext(readNow(root, config, { areas: ["default"], now, env }));
+    const text = sessionContext(root, config, now, env, "cli");
     if (!text) return {};
     return { injectSteps: [{ systemMessage: { systemMessage: text } }] };
   }
@@ -202,7 +209,7 @@ export function handleClaudeHook(payload, options = {}) {
       clearRecalled(cacheDir, sessionId, now, payload?.cwd || "");
     }
     if (!exists) return {};
-    const text = formatNowContext(readNow(root, config, { areas: ["default"], now, env }));
+    const text = sessionContext(root, config, now, env, "cli");
     if (!text) return {};
     return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } };
   }
@@ -268,9 +275,7 @@ export function handleHermesHook(payload, options = {}) {
 
   if (event === "system_prompt") {
     if (!exists) return {};
-    const text = formatNowContext(readNow(root, config, { areas: ["default"], now, env }), {
-      mode: "tools",
-    });
+    const text = sessionContext(root, config, now, env, "tools");
     return text ? { context: text } : {};
   }
 

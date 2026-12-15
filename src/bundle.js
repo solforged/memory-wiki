@@ -11,6 +11,8 @@ import { asList, lifecycle, present, staleness, trustTier } from "./okf.js";
 export const ALIASES_KEY = "x-memory-wiki-aliases";
 /** Previous key name, still read so existing and encrypted concepts keep working. */
 export const LEGACY_ALIASES_KEY = "x-llm-wiki-aliases";
+/** `true` marks the entry about the user that harnesses point to and read on demand. An extension key (§4.1). */
+export const PROFILE_KEY = "x-memory-wiki-profile";
 export const NOW_FILE = "now.md";
 
 const RESERVED = { "index.md": "index", "log.md": "log" };
@@ -35,6 +37,7 @@ const RESERVED = { "index.md": "index", "log.md": "log" };
  * @property {string} supersededBy
  * @property {{ status: string, known: boolean, current: boolean }} status
  * @property {"unverified" | "machine-confirmed" | "human-reviewed"} tier
+ * @property {boolean} profile  marked as the user's profile (`PROFILE_KEY: true`)
  */
 
 /** Parsed files by absolute path, reused while size and modification time hold. */
@@ -148,6 +151,7 @@ function build(root, rel, config) {
     supersededBy: "",
     status: lifecycle({}),
     tier: "unverified",
+    profile: false,
   };
   if (!rel.endsWith(".md")) return file;
   const parsed = parse(fs.readFileSync(abs, "utf8"));
@@ -175,6 +179,7 @@ function build(root, rel, config) {
   file.supersededBy = present(fm.superseded_by) ? String(fm.superseded_by) : "";
   file.status = lifecycle(fm);
   file.tier = trustTier(fm);
+  file.profile = fm[PROFILE_KEY] === true;
   return file;
 }
 
@@ -221,6 +226,11 @@ export function findConcept(files, root, ref) {
   }
   rel = rel.replace(/#.*$/, "").replace(/^\/+/, "").replace(/\.md$/, "");
   return files.find((file) => file.kind === "concept" && file.id === rel);
+}
+
+/** The user's profile: the first live concept marked with `PROFILE_KEY` (lint warns about others). */
+export function findProfile(files) {
+  return files.find((file) => file.profile && file.status.status !== "deprecated");
 }
 
 /** Hash of a concept's recall-visible fields so edits refresh recall even without touching generated.at. */

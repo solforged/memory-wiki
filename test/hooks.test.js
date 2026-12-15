@@ -329,12 +329,13 @@ test("claude hooks mirror guardrails, prompt recall, pass-through, and compactio
   );
 });
 
-test("hermes hooks put now.md and the tool names in the system prompt, recall once per session, and block private access", (t) => {
+test("hermes hooks put now.md, the profile pointer, and the tool names in the system prompt, recall once per session, and block private access", (t) => {
   const { root, config } = tempWiki(
     t,
     {
       "now.md": '---\nstale_after: "2026-12-01"\n---\n\n* Active focus.\n',
       "concepts/prr.md": concept("type: Concept\ntitle: PRR\ndescription: Launch gate."),
+      "entities/ada.md": concept("type: Entity\ntitle: Ada\ndescription: The user.\nx-memory-wiki-profile: true"),
     },
     { areas: { work: { passphrase: ["true"] } } },
   );
@@ -344,7 +345,7 @@ test("hermes hooks put now.md and the tool names in the system prompt, recall on
 
   const prompt = handleHermesHook({ event: "system_prompt" }, opts).context;
   assert.match(prompt, /Active focus/);
-  assert.match(prompt, /`wiki_capture`/);
+  assert.match(prompt, /profile is the memory-wiki entry `entities\/ada`: read it with the `wiki` tool/);
 
   const first = handleHermesHook({ event: "prefetch", session_id: "s1", prompt: "Check PRR" }, opts);
   assert.match(first.context, /PRR.*Launch gate/);

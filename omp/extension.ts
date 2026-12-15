@@ -168,7 +168,11 @@ export default function memoryWiki(pi: ExtensionAPI) {
       allLocal(ctx) && unlockedHere.size > 0 ? ["default", ...unlockedHere] : ["default"];
     const nowPages = wiki.readNow(root, settings, { areas });
     if (nowPages.some((page) => page.area !== "default")) touchPrivate();
-    const nowSection = wiki.formatNowContext(nowPages, { mode: "tools" });
+    const files = wiki.concepts(root, settings, { areas });
+    const nowSection = wiki.formatNowContext(nowPages, {
+      mode: "tools",
+      profile: wiki.findProfile(files)?.id,
+    });
     const systemPrompt = nowSection
       ? Array.isArray(event.systemPrompt)
         ? [...event.systemPrompt, nowSection]
@@ -181,7 +185,7 @@ export default function memoryWiki(pi: ExtensionAPI) {
 
     const nowText = nowPages.map((page) => page.text).join("\n");
     const fresh = wiki
-      .recall(wiki.concepts(root, settings, { areas }), event.prompt, { nowText })
+      .recall(files, event.prompt, { nowText })
       .map((file) => wiki.describe(file))
       .filter((info) => recalled.get(info.id) !== info.revision);
     if (fresh.length === 0) {

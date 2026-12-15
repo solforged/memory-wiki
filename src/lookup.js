@@ -224,10 +224,12 @@ export function formatRecallMarkdown(infos) {
  * start. Omits date-flipping staleness labels so midnight rollovers do not
  * invalidate the prompt cache.
  * @param {import("./bundle.js").NowPage[]} pages
- * @param {{ mode?: "cli" | "tools" }} [options] `tools`: the harness has `wiki` and `wiki_capture` tools (omp, Hermes)
+ * @param {{ mode?: "cli" | "tools", profile?: string }} [options] `tools`: the harness has `wiki` and
+ *   `wiki_capture` tools (omp, Hermes). `profile`: the ID of the user's profile entry, which the
+ *   context points to rather than includes.
  */
-export function formatNowContext(pages, { mode = "cli" } = {}) {
-  if (pages.length === 0) return "";
+export function formatNowContext(pages, { mode = "cli", profile } = {}) {
+  if (pages.length === 0 && !profile) return "";
   const lines = [];
   for (const page of pages) {
     lines.push(
@@ -239,6 +241,13 @@ export function formatNowContext(pages, { mode = "cli" } = {}) {
     if (page.truncated) {
       lines.push(`${page.ref} is over its ${page.limit}-byte limit and was cut off here.`, "");
     }
+  }
+  if (profile) {
+    lines.push(
+      mode === "tools"
+        ? `The user's profile is the memory-wiki entry \`${profile}\`: read it with the \`wiki\` tool (\`op: "show"\`) when their background, circumstances, or preferences bear on the answer, and fold durable facts about them into it with \`wiki_capture\`.`
+        : `The user's profile is the memory-wiki entry \`${profile}\`: read it with \`wiki show ${profile}\` when their background, circumstances, or preferences bear on the answer, and fold durable facts about them into it with \`wiki capture --id ${profile}\`.`,
+    );
   }
   if (mode === "tools") {
     lines.push(

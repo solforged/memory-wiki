@@ -6,6 +6,8 @@ import {
   concepts,
   describe,
   findConcept,
+  findProfile,
+  formatNowContext,
   formatRecall,
   formatSummary,
   lint,
@@ -333,6 +335,34 @@ test("readNow and readRecent load now.md and log.md", (t) => {
   assert.match(pages[0].revision, /^[0-9a-f]{64}$/);
   assert.deepEqual(readRecent(root, config, { limit: 1 }), [
     { area: "default", date: "2026-11-21", entry: "**Creation**: Added A." },
+  ]);
+});
+
+test("the live profile entry gets a pointer even without now.md, and lint flags extra or malformed markers", (t) => {
+  const { root, config } = tempWiki(t, {
+    "entities/aaa-old.md": concept(
+      "type: Entity\ntitle: Old Ada\ndescription: Before.\nstatus: deprecated\nx-memory-wiki-profile: true",
+    ),
+    "entities/ada.md": concept("type: Entity\ntitle: Ada\ndescription: The user.\nx-memory-wiki-profile: true"),
+    "entities/zed.md": concept("type: Entity\ntitle: Zed\ndescription: Another.\nx-memory-wiki-profile: true"),
+    "entities/yes.md": concept('type: Entity\ntitle: Yes\ndescription: Quoted.\nx-memory-wiki-profile: "yes"'),
+  });
+  const profile = findProfile(concepts(root, config));
+  assert.equal(profile.id, "entities/ada");
+
+  assert.equal(formatNowContext([]), "");
+  assert.match(formatNowContext([], { profile: profile.id }), /`entities\/ada`: read it with `wiki show entities\/ada`/);
+  assert.match(
+    formatNowContext([], { mode: "tools", profile: profile.id }),
+    /`entities\/ada`: read it with the `wiki` tool \(`op: "show"`\).*`wiki_capture`/,
+  );
+
+  const warnings = lint(root, config, { now: NOW.getTime() })
+    .filter((finding) => finding.level === "warning" && finding.message.includes("x-memory-wiki-profile"))
+    .map(({ rel, message }) => `${rel}: ${message}`);
+  assert.deepEqual(warnings, [
+    "entities/yes.md: x-memory-wiki-profile is \"yes\"; only true marks the user's profile",
+    "entities/zed.md: x-memory-wiki-profile also marks entities/ada.md, which is the user's profile",
   ]);
 });
 

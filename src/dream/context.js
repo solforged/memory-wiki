@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { LEGACY_ALIASES_KEY, concepts, readNow } from "../bundle.js";
+import { LEGACY_ALIASES_KEY, concepts, findProfile, readNow } from "../bundle.js";
 import { extractLinks, resolveTarget } from "../links.js";
 import { lint } from "../lint.js";
 import { recall } from "../lookup.js";
@@ -154,6 +154,7 @@ export function buildDreamContext(
   const lintRels = new Set(lintIssues.map((f) => f.rel));
   const staleFiles = files.filter((f) => Boolean(staleness(f.fm, now)));
   const orphanFiles = files.filter((f) => f.status.status !== "deprecated" && (inbound.get(f.rel) ?? 0) === 0);
+  const profile = findProfile(files);
 
   const lastHygieneMs = state.lastHygieneAt ? Date.parse(state.lastHygieneAt) : 0;
   const hygieneDue = !lastHygieneMs || now - lastHygieneMs >= HYGIENE_INTERVAL_MS;
@@ -174,6 +175,7 @@ export function buildDreamContext(
         driftedIds.has(f.id) && "DRIFT",
         (inbound.get(f.rel) ?? 0) === 0 && f.status.status !== "deprecated" && "ORPHAN",
         Object.hasOwn(f.fm, LEGACY_ALIASES_KEY) && "LEGACY_ALIAS",
+        f === profile && "PROFILE",
       ].filter(Boolean);
       const aliases = f.aliases.length > 0 ? ` | aliases: ${f.aliases.join(", ")}` : "";
       const tags = f.tags.length > 0 ? ` | tags: ${f.tags.join(", ")}` : "";
@@ -189,6 +191,8 @@ export function buildDreamContext(
     queued.add(file.id);
     queue.push({ file, reason });
   };
+  // Always pre-loaded, so the pass may rewrite its body with what it learned about the user.
+  enqueue(profile, "profile");
   files.filter((f) => driftedIds.has(f.id)).forEach((f) => enqueue(f, "source-drift"));
   staleFiles.forEach((f) => enqueue(f, "stale"));
   files.filter((f) => lintRels.has(f.rel)).forEach((f) => enqueue(f, "lint"));
@@ -230,6 +234,7 @@ export function buildDreamContext(
     nowMissing,
     nowStale,
     nowNeedsRefresh,
+    profile: profile?.id ?? null,
     repoActivity: nowNeedsRefresh ? recentRepoActivity(repos, now) : "",
     hasActionableWork,
   };
@@ -238,6 +243,9 @@ export function buildDreamContext(
 export function buildDreamPrompts(context, harvest, config, { now = new Date() } = {}) {
   const maxWrites = config.dream.maxWrites;
   const nowLimit = Math.min(config.nowLimit ?? 2000, 1800);
+  const profileRule = context.profile
+    ? `\n   - ${context.profile} [PROFILE] is the user's profile, pre-loaded below: fold durable facts about the user themself (background, circumstances, preferences beyond how they want code written) into its body instead of minting entries about them. Keep it to what any hosted model may read.`
+    : "";
   const system = `${DREAM_MARKER}
 You are the overnight consolidation ("dream") pass for an OKF v0.3 memory-wiki.
 Output ONLY a single valid JSON object matching the schema below. No prose outside JSON.
@@ -248,7 +256,7 @@ Rules:
    - Missing canonical entries for tools, apps, hosts, services, repos (Entity), domain terms/conventions (Concept), top-level ongoing codebases/initiatives (Project), or concluded/bounded questions & decision records (Investigation).
    - Missing aliases for lexical prompt recall, missing relative Markdown cross-links, or real source/transcript drift.
    - One canonical file per tool/host/repo or top-level project: fold sub-works, host-specific config quirks, and policy decisions into the owning entry instead of minting narrow files.
-   - NEVER capture per-work scratchpads, commit-SHA logs, one-off debugging chatter, transient PR/task state, secrets/tokens/keys, private-area info, or generic textbook facts.
+   - NEVER capture per-work scratchpads, commit-SHA logs, one-off debugging chatter, transient PR/task state, secrets/tokens/keys, private-area info, or generic textbook facts.${profileRule}
 2. OKF v0.3 conventions:
    - type: Concept (term/idea/convention) | Entity (person/team/host/service/tool/app/repo) | Project (top-level codebase/initiative) | Investigation (bounded question/eval/decision record).
    - title & aliases: use the short canonical noun a prompt will mention, or add short recall aliases (note: 1-2 character all-lowercase names never auto-recall; all-caps acronyms match case-sensitively).

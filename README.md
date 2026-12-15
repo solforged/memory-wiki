@@ -59,7 +59,7 @@ hermes config set memory.provider memory-wiki    # then restart Hermes
 hermes memory status
 ```
 
-The provider runs `node bin/wiki.js` from this checkout, so Node.js must be on Hermes's `PATH` (the desktop app bundles it). It puts `now.md` in the system prompt, recalls entries a prompt names once per session (a compressed, branched, or new conversation recalls afresh; Hermes shows a 🧠 memory-wiki line), and adds `wiki` and `wiki_capture` tools shaped like omp's, writing drafts as `hermes/<model>`. Every profile shares the one wiki. `wiki dream` harvests the turns of every profile's local and direct-message sessions from its `state.db`, leaving out subagent, cron, and kanban runs, group chats, hidden sessions, rewound turns, compression summaries, and runtime notices.
+The provider runs `node bin/wiki.js` from this checkout, so Node.js must be on Hermes's `PATH` (the desktop app bundles it). It puts `now.md` in the system prompt, recalls entries a prompt names once per session (a compressed, branched, or new conversation recalls afresh; Hermes shows a 🧠 memory-wiki line), and adds `wiki` and `wiki_capture` tools shaped like omp's, writing drafts as `hermes/<model>`. Every profile shares the one wiki, and its profile entry stands in for Hermes's `USER.md` (nomos turns the built-in `MEMORY.md`/`USER.md` stores off). `wiki dream` harvests the turns of every profile's local and direct-message sessions from its `state.db`, leaving out subagent, cron, and kanban runs, group chats, hidden sessions, rewound turns, compression summaries, and runtime notices.
 
 Hermes reads and writes the default space only, as hosted harnesses do: the provider runs the CLI with `MEMORY_WIKI_DEFAULT_ONLY=1`, the CLI treats `HERMES_AGENT` (which Hermes sets for its child processes) as a hosted harness, and a `pre_tool_call` hook blocks `wiki verify` and private-area paths in `terminal`, `execute_code`, file, and search tool calls.
 
@@ -75,6 +75,8 @@ A concept is one file. `wiki capture` writes four types, each to its own directo
 | `Investigation` | `investigations/` | A question, what was tried and found, what is open |
 
 An optional `now.md` at the bundle root (capped at 2,000 bytes) holds the small always-on working context injected at session start. Files of any other `type` are read like these. `description` is the one sentence a lookup or recall returns, `x-memory-wiki-aliases` (plus legacy `x-llm-wiki-aliases`) lists alternate names, and `sources` cites URLs, `<repo>/<path>` files (used by `wiki dream` drift checks; avoid leading `/` OS paths), or `session:<harness>/<id>`.
+
+One entry, usually an `Entity` about you, can be your profile: add `x-memory-wiki-profile: true` to its frontmatter (then `wiki index`). Harnesses get a one-line pointer to it beside `now.md` and read it on demand when your background, circumstances, or preferences matter, and `wiki dream` folds durable facts about you into it. Like the rest of the default space, it is read by hosted models. `wiki lint` warns when more than one live entry carries the mark.
 
 Prompt recall matches whole-word titles and aliases (not filenames), requires exact case for `<3`-character names and all-caps acronyms (1–2 character all-lowercase names never auto-recall), and skips entries defined as headings or bold bullets (`- **Title**: …`) in `now.md`. `wiki --help` lists every command.
 

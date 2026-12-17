@@ -59,9 +59,13 @@ export function quoted(value) {
   return scalar;
 }
 
-/** `[a, b]` */
+/**
+ * `[a, b]`. Items starting with `?` or `:` are quoted: libyaml-based readers
+ * (Tessera's serde_yaml_ng, PyYAML) read a plain `?a` in a flow list as a
+ * mapping and reject `::a`, though both are plain scalars in YAML 1.2.
+ */
 export function flowList(values) {
-  const node = scratch.createNode(values);
+  const node = scratch.createNode(values.map((v) => (/^[?:]/.test(String(v)) ? quoted(v) : v)));
   node.flow = true;
   return node;
 }

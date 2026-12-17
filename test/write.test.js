@@ -148,6 +148,17 @@ Made with hdiutil.
   );
 });
 
+test("aliases starting with ? or : are quoted so libyaml readers parse them as strings", (t) => {
+  const { root, config } = tempWiki(t);
+  capture(
+    root,
+    config,
+    { by: "pi/model-1", type: "concept", title: "Preview", description: "d", aliases: ["::preview", "?q", "a:b"] },
+    { now: NOW },
+  );
+  assert.match(read(root, "concepts/preview.md"), /^x-memory-wiki-aliases: \["::preview", "\?q", a:b\]$/m);
+});
+
 test("updating a concept merges aliases, tags and sources by default, and honors preview/ifMatch", (t) => {
   const { root, config } = tempWiki(t, {}, { git: true });
   const created = capture(

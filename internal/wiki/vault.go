@@ -173,7 +173,7 @@ func Init(vaultDir string, now time.Time) ([]string, error) {
 			rel: "index.md",
 			content: `---
 okf_version: "0.3"
-title: Personal Knowledge Wiki
+title: Personal knowledge wiki
 description: Progressive-disclosure personal wiki covering identity, active focus, projects, investigations, and interests.
 ---
 

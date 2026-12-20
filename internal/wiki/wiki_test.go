@@ -423,8 +423,17 @@ func TestLintWithExternalLintersAndDailyExclusion(t *testing.T) {
 
 	writeStub("rumdl", `
 printf 'rumdl:%s\n' "$*" >> `+argsLog+`
-printf '[{"file":"user.md","line":7,"column":3,"rule":"MD063","message":"Heading should use sentence case","severity":"warning"}]'
-exit 1
+case "$*" in
+  *--stdin*)
+    cat >/dev/null
+    printf '[{"file":"<stdin>","line":1,"column":4,"rule":"MD063","message":"Heading should use sentence case: '\''Personal Knowledge Wiki'\'' -> '\''Personal knowledge wiki'\''","severity":"warning"}]'
+    exit 1
+    ;;
+  *)
+    printf '[{"file":"user.md","line":7,"column":3,"rule":"MD063","message":"Heading should use sentence case","severity":"warning"}]'
+    exit 1
+    ;;
+esac
 `)
 	writeStub("vale", `
 printf 'vale:%s\n' "$*" >> `+argsLog+`
@@ -445,11 +454,13 @@ exit 2
 		t.Fatalf("LintWithOptions: %v", err)
 	}
 
-	var sawRumdl, sawValeErr, sawValeWarn, sawTypos bool
+	var sawRumdl, sawRumdlTitle, sawValeErr, sawValeWarn, sawTypos bool
 	for _, f := range findings {
 		switch {
-		case strings.Contains(f.Message, "[rumdl/MD063]") && f.Severity == SeverityError:
+		case strings.Contains(f.Message, "[rumdl/MD063] Heading") && f.Severity == SeverityError:
 			sawRumdl = true
+		case f.Path == "index.md" && f.Line == 3 && strings.Contains(f.Message, "[rumdl/MD063] Frontmatter title should use sentence case") && f.Severity == SeverityError:
+			sawRumdlTitle = true
 		case strings.Contains(f.Message, "[vale/LLMTics.EmDash]") && f.Severity == SeverityError:
 			sawValeErr = true
 		case strings.Contains(f.Message, "[vale/LLMTics.HeadingDensity]") && f.Severity == SeverityWarning:
@@ -458,7 +469,7 @@ exit 2
 			sawTypos = true
 		}
 	}
-	if !sawRumdl || !sawValeErr || !sawValeWarn || !sawTypos {
+	if !sawRumdl || !sawRumdlTitle || !sawValeErr || !sawValeWarn || !sawTypos {
 		t.Fatalf("missing expected external findings: %v", findings)
 	}
 
@@ -468,6 +479,33 @@ exit 2
 	}
 	if strings.Contains(string(rawArgs), "daily/") {
 		t.Fatalf("external linters must skip daily/ logs, got args:\n%s", string(rawArgs))
+	}
+
+	// Clean body rumdl output (empty stdout, exit 0) must still run frontmatter title check.
+	writeStub("rumdl", `
+case "$*" in
+  *--stdin*)
+    cat >/dev/null
+    printf '[{"file":"<stdin>","line":1,"column":4,"rule":"MD063","message":"Heading should use sentence case: '\''Bad Title'\'' -> '\''Bad title'\''","severity":"warning"}]'
+    exit 1
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+`)
+	findings2, err := LintWithOptions(dir, LintOptions{Now: now, External: true})
+	if err != nil {
+		t.Fatalf("LintWithOptions clean-body: %v", err)
+	}
+	foundTitleOnly := false
+	for _, f := range findings2 {
+		if f.Path == "index.md" && f.Line == 3 && strings.Contains(f.Message, "Frontmatter title should use sentence case") {
+			foundTitleOnly = true
+		}
+	}
+	if !foundTitleOnly {
+		t.Fatalf("expected frontmatter title finding even when body rumdl exits 0: %v", findings2)
 	}
 
 	// Explicit config with missing binary must return an explicit error.

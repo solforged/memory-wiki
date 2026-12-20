@@ -56,6 +56,7 @@ type Document struct {
 	HasFrontmatter bool
 	HasTypeKey     bool
 	HasOKFVerKey   bool
+	TitleLine      int // 1-indexed line number of frontmatter `title:` when present
 	FM             Frontmatter
 	Body           string
 	BodyStartLine  int // 1-indexed line number where Body begins
@@ -177,6 +178,8 @@ func ParseDocument(relPath string, data []byte) (Document, error) {
 			doc.HasTypeKey = true
 		case "okf_version":
 			doc.HasOKFVerKey = true
+		case "title":
+			doc.TitleLine = mapping.Content[i].Line + 1
 		}
 	}
 

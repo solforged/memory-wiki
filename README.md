@@ -1,0 +1,46 @@
+# memory-wiki (`memo`)
+
+A lightweight Go CLI and Nix flake for a personal **Open Knowledge Format (OKF) v0.3** `llm-wiki` with progressive-disclosure session hooks for coding agents (`agy`, Claude Code, and `omp`).
+
+Designed to sit directly on top of a plain Markdown vault synced via **Obsidian Sync** (desktop, Android, Termux, and `obsidian-headless`), with zero databases, zero background indexers, and zero custom Git merge machinery.
+
+## Vault layout (OKF v0.3)
+
+```text
+~/wiki/
+├── index.md           # Reserved OKF root index (okf_version: "0.3", no `type:`)
+├── log.md             # Reserved OKF changelog (newest-first ## YYYY-MM-DD, no `type:`)
+├── user.md            # OKF concept (type: profile) with `## Snapshot` for thin wake
+├── now.md             # OKF concept (type: status, stale_after) for active focus
+├── daily/             # Untyped daily activity logs (YYYY-MM-DD.md, Obsidian Daily Notes)
+├── projects/          # OKF concepts (type: project)
+├── investigations/    # OKF concepts (type: investigation)
+└── interests/         # OKF concepts (type: interest)
+```
+
+- **Thin vs. rich progressive disclosure:** `memo wake --mode auto` inspects the current working directory. Inside a code repository it injects only `user.md`'s `## Snapshot`, `now.md`, and the root `index.md` map (~150–300 tokens). Inside the wiki, `$HOME`, or a non-code workspace it injects full `user.md`, `now.md`, recent `daily/*.md` logs, and grouped concept summaries.
+- **Obsidian compatibility:** Turn off `[[Wikilinks]]` and set Obsidian's link format to **Relative path to file** so every link stays valid CommonMark/OKF v0.3. `memo log` stores its advisory lock in `$TMPDIR`, keeping the synced vault free of dotfiles.
+
+## Commands
+
+```sh
+memo init                                # Scaffold an OKF v0.3 vault at ~/wiki (or $MEMORY_DIR)
+memo wake [--mode auto|thin|rich]        # Render bounded context for a session
+memo log "Finished OKF v0.3 migration"   # Append `- HH:MM ...` to daily/YYYY-MM-DD.md
+memo lint [--strict]                     # Validate OKF v0.3 frontmatter, reserved files, and links
+memo status                              # Show concept counts, stale concepts, and un-tended days
+memo search [--type project] [--stale] [regex]
+memo hook [--harness] <agy|claude>       # Emit SessionStart hook JSON
+```
+
+## Obsidian Sync & Termux
+
+- **Headless / workstation sync:** Run `ob sync --path ~/wiki --continuous` via `obsidian-headless` as the sole sync client on a host, and disable Obsidian Desktop's built-in Sync plugin for that folder (Obsidian live-reloads disk changes automatically).
+- **Android + Termux:** Sync the vault with the Android Obsidian app and point `MEMORY_DIR=~/storage/shared/<vault-path>` in Termux for one-line `memo log` captures.
+
+## Development
+
+```sh
+nix develop -c go test ./...
+nix flake check
+```

@@ -126,6 +126,12 @@ func RenderWake(vaultDir string, opts WakeOptions) (string, error) {
 			}
 			signals = append(signals, fmt.Sprintf("stale: %s%s", strings.Join(shown, ", "), suffix))
 		}
+		if len(st.DraftConcepts) > 0 {
+			signals = append(signals, fmt.Sprintf("%d draft concept(s) awaiting review", len(st.DraftConcepts)))
+		}
+		if st.PendingSpoolBatches > 0 {
+			signals = append(signals, fmt.Sprintf("%d pending spool batch(es)", st.PendingSpoolBatches))
+		}
 		if st.UntendedDailyDays > 0 {
 			signals = append(signals, fmt.Sprintf("%d daily log(s) since last /tend", st.UntendedDailyDays))
 		}

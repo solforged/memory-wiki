@@ -12,10 +12,13 @@ Designed to sit directly on top of a plain Markdown vault synced via **Obsidian 
 ├── log.md             # Reserved OKF changelog (newest-first ## YYYY-MM-DD, no `type:`)
 ├── user.md            # OKF concept (type: profile) with `## Snapshot` for thin wake
 ├── now.md             # OKF concept (type: status, stale_after) for active focus
-├── daily/             # Untyped daily activity logs (YYYY-MM-DD.md, Obsidian Daily Notes)
+├── daily/             # Untyped daily activity and exploration logs (YYYY-MM-DD.md)
 ├── projects/          # OKF concepts (type: project)
+├── concepts/          # OKF concepts (type: concept)
+├── entities/          # OKF concepts (type: entity)
 ├── investigations/    # OKF concepts (type: investigation)
-└── interests/         # OKF concepts (type: interest)
+├── interests/         # OKF concepts (type: interest)
+└── spool/             # Transient write-once JSON batches harvested for nightly dreaming
 ```
 
 - **Thin vs. rich progressive disclosure:** `memo wake --mode auto` inspects the current working directory. Inside a code repository it injects only `user.md`'s `## Snapshot`, `now.md`, and the root `index.md` map (~150–300 tokens). Inside the wiki, `$HOME`, or a non-code workspace it injects full `user.md`, `now.md`, recent `daily/*.md` logs, and grouped concept summaries.
@@ -28,8 +31,10 @@ memo init                                # Scaffold an OKF v0.3 vault at ~/wiki 
 memo wake [--mode auto|thin|rich]        # Render bounded context for a session
 memo log "Finished OKF v0.3 migration"   # Append `- HH:MM ...` to daily/YYYY-MM-DD.md
 memo lint [--strict] [--okf-only]        # Validate OKF v0.3 + rumdl (MD063), vale, and typos
-memo status                              # Show concept counts, stale concepts, and un-tended days
+memo status                              # Show concept counts, drafts, spool, stale, and un-tended days
 memo search [--type project] [--stale] [regex]
+memo harvest [--lookback 24h] [--dry-run] # Harvest agy/omp/claude transcripts into spool/
+memo spool <list|render|prune> [flags]   # Inspect, render, or prune pending dream spool batches
 memo hook [--harness] <agy|claude>       # Emit SessionStart hook JSON
 ```
 

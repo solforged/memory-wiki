@@ -152,7 +152,7 @@ func IsInitialized(vaultDir string) bool {
 
 // Init idempotently scaffolds an OKF v0.3 vault without overwriting existing files.
 func Init(vaultDir string, now time.Time) ([]string, error) {
-	subdirs := []string{"daily", "projects", "investigations", "interests"}
+	subdirs := []string{"daily", "projects", "concepts", "entities", "investigations", "interests"}
 	if err := os.MkdirAll(vaultDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create vault directory: %w", err)
 	}
@@ -174,7 +174,7 @@ func Init(vaultDir string, now time.Time) ([]string, error) {
 			content: `---
 okf_version: "0.3"
 title: Personal knowledge wiki
-description: Progressive-disclosure personal wiki covering identity, active focus, projects, investigations, and interests.
+description: Progressive-disclosure personal wiki covering identity, active focus, projects, concepts, entities, investigations, and interests.
 ---
 
 # Knowledge index
@@ -182,10 +182,12 @@ description: Progressive-disclosure personal wiki covering identity, active focu
 - [User profile](user.md) — Durable portrait, working style, and core interests.
 - [Now](now.md) — Current focus and active threads.
 - [Changelog](log.md) — Chronological record of wiki updates.
-- ` + "`daily/`" + ` — Raw timestamped daily activity logs (untyped scratch).
+- ` + "`daily/`" + ` — Raw timestamped daily activity and exploration logs (untyped scratch).
 - ` + "`projects/`" + ` — Active and past projects.
-- ` + "`investigations/`" + ` — Exploratory research and open questions.
-- ` + "`interests/`" + ` — Broader topics, references, and personal notes.
+- ` + "`concepts/`" + ` — Reusable ideas, frameworks, distinctions, and motifs.
+- ` + "`entities/`" + ` — Named works, people, places, organizations, and tools.
+- ` + "`investigations/`" + ` — Open-ended research questions and multi-session comparisons.
+- ` + "`interests/`" + ` — Broader reading threads, domains, and ongoing curiosities.
 `,
 		},
 		{
@@ -346,7 +348,7 @@ func WalkMarkdown(vaultDir string) ([]string, error) {
 			return err
 		}
 		name := d.Name()
-		if p != vaultDir && strings.HasPrefix(name, ".") {
+		if p != vaultDir && (strings.HasPrefix(name, ".") || (d.IsDir() && name == SpoolDirName && filepath.Dir(p) == vaultDir)) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -442,16 +444,18 @@ func LatestLogDate(vaultDir string) string {
 
 // VaultStatus summarizes vault health and pending maintenance signals.
 type VaultStatus struct {
-	Dir               string
-	OKFVersion        string
-	ConceptCount      int
-	CountsByType      map[string]int
-	DailyCount        int
-	LatestDailyDate   string
-	LatestTendDate    string
-	UntendedDailyDays int
-	NowStale          bool
-	StaleConcepts     []string
+	Dir                 string
+	OKFVersion          string
+	ConceptCount        int
+	CountsByType        map[string]int
+	DailyCount          int
+	LatestDailyDate     string
+	LatestTendDate      string
+	UntendedDailyDays   int
+	NowStale            bool
+	StaleConcepts       []string
+	DraftConcepts       []string
+	PendingSpoolBatches int
 }
 
 func Status(vaultDir string, now time.Time) (VaultStatus, error) {
@@ -459,6 +463,10 @@ func Status(vaultDir string, now time.Time) (VaultStatus, error) {
 		Dir:            vaultDir,
 		CountsByType:   make(map[string]int),
 		LatestTendDate: LatestLogDate(vaultDir),
+	}
+
+	if spoolEntries, err := ListSpool(vaultDir); err == nil {
+		st.PendingSpoolBatches = len(spoolEntries)
 	}
 
 	files, err := WalkMarkdown(vaultDir)
@@ -490,6 +498,9 @@ func Status(vaultDir string, now time.Time) (VaultStatus, error) {
 			st.ConceptCount++
 			t := strings.TrimSpace(doc.FM.Type)
 			st.CountsByType[t]++
+			if strings.EqualFold(strings.TrimSpace(doc.FM.Status), "draft") && rel != "user.md" && rel != "now.md" {
+				st.DraftConcepts = append(st.DraftConcepts, rel)
+			}
 			if doc.IsStale(now) {
 				st.StaleConcepts = append(st.StaleConcepts, rel)
 				if rel == "now.md" {
@@ -499,6 +510,7 @@ func Status(vaultDir string, now time.Time) (VaultStatus, error) {
 		}
 	}
 	sort.Strings(st.StaleConcepts)
+	sort.Strings(st.DraftConcepts)
 	return st, nil
 }
 

@@ -21,7 +21,7 @@
         pkgs:
         pkgs.buildGoModule {
           pname = "memo";
-          version = "0.3.0";
+          version = "0.4.0";
           src = self;
 
           vendorHash = "sha256-g+yaVIx4jxpAQ/+WrGKxhVeliYx7nLQe/zsGpxV4Fn4=";

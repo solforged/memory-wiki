@@ -85,15 +85,15 @@ func Lint(vaultDir string, now time.Time) ([]Finding, error) {
 					Message:  "reserved file (index.md / log.md) must not define a `type` field",
 				})
 			}
-			if rel == "index.md" {
-				if strings.TrimSpace(doc.FM.OKFVersion) == "" {
-					findings = append(findings, Finding{
-						Path:     rel,
-						Line:     1,
-						Severity: SeverityWarning,
-						Message:  `root index.md should declare okf_version: "0.3"`,
-					})
-				}
+			if rel == "index.md" && strings.TrimSpace(doc.FM.OKFVersion) == "" {
+				findings = append(findings, Finding{
+					Path:     rel,
+					Line:     1,
+					Severity: SeverityWarning,
+					Message:  `root index.md should declare okf_version: "0.3"`,
+				})
+			}
+			if path.Base(rel) == "index.md" || rel == "log.md" {
 				findings = append(findings, checkBodyLinks(vaultDir, doc)...)
 			}
 			continue

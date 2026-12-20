@@ -13,7 +13,7 @@ import (
 	"github.com/solforged/memory-wiki/internal/wiki"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func usage() {
 	fmt.Print(`memo - OKF v0.3 personal knowledge wiki CLI and progressive-disclosure wake hooks
@@ -23,8 +23,10 @@ Usage:
   memo wake [--mode auto|thin|rich] [--cwd <dir>]  Render bounded session context
   memo log "<text>" | memo log -                   Append a timestamped entry to daily/YYYY-MM-DD.md
   memo lint [--strict] [--okf-only]                Validate OKF v0.3, Markdown, prose, and spelling
-  memo status                                      Show vault counts, freshness, and un-tended logs
+  memo status                                      Show vault counts, drafts, spool, and freshness
   memo search [flags] [regex]                      Search concepts and daily logs with metadata filters
+  memo harvest [flags]                             Harvest new agy/omp/claude transcripts into spool/
+  memo spool <list|render|prune> [flags]           Inspect, render, or prune pending dream spool batches
   memo hook [--harness] <agy|claude>               Emit SessionStart hook JSON for a coding harness
 
 Environment:
@@ -69,6 +71,10 @@ func run(args []string) error {
 		return cmdStatus(rest)
 	case "search":
 		return cmdSearch(rest)
+	case "harvest":
+		return cmdHarvest(rest)
+	case "spool":
+		return cmdSpool(rest)
 	case "hook":
 		return cmdHook(rest)
 	default:
@@ -274,6 +280,12 @@ func cmdStatus(args []string) error {
 	} else {
 		fmt.Println("Daily logs: 0")
 	}
+	if len(st.DraftConcepts) > 0 {
+		fmt.Printf("Drafts:     %d (%s)\n", len(st.DraftConcepts), strings.Join(st.DraftConcepts, ", "))
+	} else {
+		fmt.Println("Drafts:     0")
+	}
+	fmt.Printf("Spool:      %d pending batch(es)\n", st.PendingSpoolBatches)
 	if len(st.StaleConcepts) > 0 {
 		fmt.Printf("Stale:      %s\n", strings.Join(st.StaleConcepts, ", "))
 	} else {
@@ -357,4 +369,154 @@ func cmdHook(args []string) error {
 		return err
 	}
 	return wiki.RunHook(harness, dir, os.Stdin, os.Stdout)
+}
+
+func cmdHarvest(args []string) error {
+	fs := flag.NewFlagSet("harvest", flag.ContinueOnError)
+	dirFlag := fs.String("dir", "", "vault directory")
+	stateFlag := fs.String("state", "", "host-local cursor state file")
+	hostFlag := fs.String("host", "", "host label for spool batch filenames")
+	lookbackFlag := fs.Duration("lookback", wiki.DefaultHarvestLookback, "max age for untracked transcripts on first sight (0 disables)")
+	dryRunFlag := fs.Bool("dry-run", false, "scan transcripts without writing spool batches or updating cursor state")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+
+	dir, err := wiki.ResolveDir(*dirFlag)
+	if err != nil {
+		return err
+	}
+	if !wiki.IsInitialized(dir) {
+		return fmt.Errorf("vault is not initialized at %s (run `memo init`)", dir)
+	}
+
+	res, err := wiki.Harvest(dir, wiki.HarvestOptions{
+		StatePath: *stateFlag,
+		Host:      *hostFlag,
+		Lookback:  *lookbackFlag,
+		DryRun:    *dryRunFlag,
+		Now:       time.Now(),
+	})
+	if err != nil {
+		return err
+	}
+
+	if res.SessionsHarvest == 0 {
+		fmt.Printf("No new transcript turns to harvest (scanned %d file(s), skipped %d #nodream).\n", res.FilesScanned, res.SkippedNoDream)
+		return nil
+	}
+	if res.DryRun {
+		fmt.Printf("Would harvest %d session(s) (%d turns) from %d file(s) (skipped %d #nodream).\n",
+			res.SessionsHarvest, res.TurnsHarvested, res.FilesScanned, res.SkippedNoDream)
+		return nil
+	}
+	fmt.Printf("Harvested %d session(s) (%d turns) into %s\n",
+		res.SessionsHarvest, res.TurnsHarvested, strings.Join(res.BatchRelPaths, ", "))
+	return nil
+}
+
+func cmdSpool(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: memo spool <list|render|prune> [flags]")
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "list":
+		fs := flag.NewFlagSet("spool list", flag.ContinueOnError)
+		dirFlag := fs.String("dir", "", "vault directory")
+		pathsOnly := fs.Bool("paths-only", false, "print only relative spool batch paths")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() > 0 {
+			return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+		}
+		dir, err := wiki.ResolveDir(*dirFlag)
+		if err != nil {
+			return err
+		}
+		entries, err := wiki.ListSpool(dir)
+		if err != nil {
+			return err
+		}
+		if len(entries) == 0 {
+			if !*pathsOnly {
+				fmt.Println("No pending spool batches.")
+			}
+			return nil
+		}
+		for _, e := range entries {
+			if *pathsOnly {
+				fmt.Println(e.RelPath)
+				continue
+			}
+			fmt.Printf("%s  host=%s  sessions=%d  turns=%d  bytes=%d  harvested=%s\n",
+				e.RelPath, e.Host, e.SessionCount, e.TurnCount, e.Bytes, e.HarvestedAt)
+		}
+		return nil
+
+	case "render":
+		fs := flag.NewFlagSet("spool render", flag.ContinueOnError)
+		dirFlag := fs.String("dir", "", "vault directory")
+		maxBytes := fs.Int("max-bytes", wiki.DefaultRenderMaxB, "maximum rendered bytes across included batches")
+		manifestOut := fs.String("manifest-out", "", "write newline-separated included spool paths to this file")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		dir, err := wiki.ResolveDir(*dirFlag)
+		if err != nil {
+			return err
+		}
+		rendered, included, err := wiki.RenderSpool(dir, fs.Args(), *maxBytes)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(*manifestOut) != "" {
+			body := ""
+			if len(included) > 0 {
+				body = strings.Join(included, "\n") + "\n"
+			}
+			if err := os.WriteFile(*manifestOut, []byte(body), 0o600); err != nil {
+				return fmt.Errorf("write manifest %s: %w", *manifestOut, err)
+			}
+		}
+		fmt.Print(rendered)
+		return nil
+
+	case "prune":
+		fs := flag.NewFlagSet("spool prune", flag.ContinueOnError)
+		dirFlag := fs.String("dir", "", "vault directory")
+		manifestPath := fs.String("manifest", "", "read newline-separated spool paths from this file")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		dir, err := wiki.ResolveDir(*dirFlag)
+		if err != nil {
+			return err
+		}
+		paths := append([]string(nil), fs.Args()...)
+		if strings.TrimSpace(*manifestPath) != "" {
+			raw, err := os.ReadFile(*manifestPath)
+			if err != nil {
+				return fmt.Errorf("read manifest %s: %w", *manifestPath, err)
+			}
+			for _, line := range strings.Split(string(raw), "\n") {
+				if trimmed := strings.TrimSpace(line); trimmed != "" {
+					paths = append(paths, trimmed)
+				}
+			}
+		}
+		removed, err := wiki.PruneSpool(dir, paths)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Pruned %d spool batch(es)\n", removed)
+		return nil
+
+	default:
+		return fmt.Errorf("unknown spool subcommand %q (expected list, render, or prune)", sub)
+	}
 }

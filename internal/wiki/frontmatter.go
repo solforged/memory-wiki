@@ -48,6 +48,8 @@ type Frontmatter struct {
 	Generated    *Attestation  `yaml:"generated"`
 	Verified     []Attestation `yaml:"verified"`
 	Sources      []Source      `yaml:"sources"`
+	Aliases      []string      `yaml:"aliases"`
+	Recall       *bool         `yaml:"recall"`
 }
 
 // Document is a parsed Markdown file from an OKF v0.3 bundle.
@@ -72,6 +74,36 @@ func IsReserved(relPath string) bool {
 // IsConcept reports whether the document qualifies as an OKF v0.3 concept.
 func (d Document) IsConcept() bool {
 	return !IsReserved(d.RelPath) && d.HasFrontmatter && strings.TrimSpace(d.FM.Type) != ""
+}
+
+// RecallEnabled reports whether on-demand term recall may index this document.
+func (d Document) RecallEnabled() bool {
+	return d.FM.Recall == nil || *d.FM.Recall
+}
+
+// HeadingTitle returns frontmatter title when set, or the first level-1 Markdown
+// heading outside fenced code blocks.
+func (d Document) HeadingTitle() string {
+	if title := strings.TrimSpace(d.FM.Title); title != "" {
+		return title
+	}
+	inFence := false
+	for _, raw := range strings.Split(d.Body, "\n") {
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "# ") {
+			if heading := strings.TrimSpace(strings.TrimPrefix(trimmed, "# ")); heading != "" {
+				return heading
+			}
+		}
+	}
+	return ""
 }
 
 // StaleTime parses stale_after as an RFC 3339 timestamp when present.

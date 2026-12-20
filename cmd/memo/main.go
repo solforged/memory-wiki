@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,7 +14,7 @@ import (
 	"github.com/solforged/memory-wiki/internal/wiki"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 func usage() {
 	fmt.Print(`memo - OKF v0.3 personal knowledge wiki CLI and progressive-disclosure wake hooks
@@ -21,18 +22,21 @@ func usage() {
 Usage:
   memo init [--dir <path>]                         Scaffold an OKF v0.3 vault
   memo wake [--mode auto|thin|rich] [--cwd <dir>]  Render bounded session context
+  memo recall [flags] [text | -]                   Match vault and repo glossary terms for a prompt
+  memo term add [flags] <term> <description>       Append a glossary entry (default: entities/glossary.md)
   memo log "<text>" | memo log -                   Append a timestamped entry to daily/YYYY-MM-DD.md
   memo lint [--strict] [--okf-only]                Validate OKF v0.3, Markdown, prose, and spelling
   memo status                                      Show vault counts, drafts, spool, and freshness
   memo search [flags] [regex]                      Search concepts and daily logs with metadata filters
   memo harvest [flags]                             Harvest new agy/omp/claude transcripts into spool/
   memo spool <list|render|prune> [flags]           Inspect, render, or prune pending dream spool batches
-  memo hook [--harness] <agy|claude>               Emit SessionStart hook JSON for a coding harness
+  memo hook [--event start|prompt] [--harness] <agy|claude>
+                                                   Emit SessionStart or prompt-recall hook JSON
 
 Environment:
   MEMORY_DIR         Override vault directory (default: ~/wiki)
   MEMO_MODE          Override wake mode when --mode=auto (thin or rich)
-  MEMO_DISABLE       Set to 1 to make SessionStart hooks emit {}
+  MEMO_DISABLE       Set to 1 to make hooks emit {}
   MEMO_RUMDL_CONFIG  Path to rumdl config for curated wiki Markdown lint
   MEMO_VALE_CONFIG   Path to Vale config for curated wiki prose lint
   MEMO_TYPOS_CONFIG  Path to typos config for curated wiki spelling lint
@@ -63,6 +67,10 @@ func run(args []string) error {
 		return cmdInit(rest)
 	case "wake":
 		return cmdWake(rest)
+	case "recall":
+		return cmdRecall(rest)
+	case "term":
+		return cmdTerm(rest)
 	case "log":
 		return cmdLog(rest)
 	case "lint":
@@ -352,6 +360,7 @@ func cmdSearch(args []string) error {
 func cmdHook(args []string) error {
 	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
 	dirFlag := fs.String("dir", "", "vault directory")
+	eventFlag := fs.String("event", "start", "hook event: start or prompt")
 	harnessFlag := fs.String("harness", "", "harness name (agy or claude)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -361,14 +370,116 @@ func cmdHook(args []string) error {
 	if harness == "" && fs.NArg() == 1 {
 		harness = fs.Arg(0)
 	} else if harness == "" || fs.NArg() > 0 {
-		return errors.New("usage: memo hook [--harness] <agy|claude>")
+		return errors.New("usage: memo hook [--event start|prompt] [--harness] <agy|claude>")
 	}
 
 	dir, err := wiki.ResolveDir(*dirFlag)
 	if err != nil {
 		return err
 	}
-	return wiki.RunHook(harness, dir, os.Stdin, os.Stdout)
+	return wiki.RunHookEvent(*eventFlag, harness, dir, os.Stdin, os.Stdout)
+}
+
+type stringListFlag []string
+
+func (s *stringListFlag) String() string { return strings.Join(*s, ", ") }
+func (s *stringListFlag) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+func cmdRecall(args []string) error {
+	fs := flag.NewFlagSet("recall", flag.ContinueOnError)
+	dirFlag := fs.String("dir", "", "vault directory")
+	cwdFlag := fs.String("cwd", "", "working directory for repo-local .agents overlay")
+	sessionFlag := fs.String("session", "", "session ID for per-conversation deduplication")
+	noDedupe := fs.Bool("no-dedupe", false, "ignore and do not update per-session dedupe cache")
+	maxTerms := fs.Int("max-terms", wiki.DefaultRecallMaxTerms, "maximum matched terms to emit")
+	maxBytes := fs.Int("max-bytes", wiki.DefaultRecallMaxBytes, "maximum output bytes")
+	jsonOut := fs.Bool("json", false, "emit structured JSON result")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	var promptText string
+	switch {
+	case fs.NArg() == 0 || (fs.NArg() == 1 && fs.Arg(0) == "-"):
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 256*1024))
+		if err != nil {
+			return err
+		}
+		promptText = string(raw)
+	default:
+		promptText = strings.Join(fs.Args(), " ")
+	}
+
+	dir, err := wiki.ResolveDir(*dirFlag)
+	if err != nil {
+		return err
+	}
+
+	res, err := wiki.Recall(dir, promptText, wiki.RecallOptions{
+		Cwd:       *cwdFlag,
+		SessionID: *sessionFlag,
+		NoDedupe:  *noDedupe,
+		MaxTerms:  *maxTerms,
+		MaxBytes:  *maxBytes,
+		Now:       time.Now(),
+	})
+	if err != nil {
+		return err
+	}
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetEscapeHTML(false)
+		return enc.Encode(res)
+	}
+	fmt.Print(res.Text)
+	return nil
+}
+
+func cmdTerm(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: memo term add [flags] <term> <description>")
+	}
+	sub, rest := args[0], args[1:]
+	if sub != "add" {
+		return fmt.Errorf("unknown term subcommand %q (expected add)", sub)
+	}
+
+	fs := flag.NewFlagSet("term add", flag.ContinueOnError)
+	dirFlag := fs.String("dir", "", "vault directory")
+	fileFlag := fs.String("file", wiki.DefaultGlossaryRel, "vault-relative glossary Markdown file")
+	exactFlag := fs.Bool("exact", false, "require case-sensitive matching for this term")
+	linkFlag := fs.String("link", "", "optional vault-relative path to link in the entry")
+	var aliases stringListFlag
+	fs.Var(&aliases, "alias", "additional trigger phrase or acronym (repeatable)")
+	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+	if fs.NArg() < 2 {
+		return errors.New("usage: memo term add [--exact] [--alias <text>] [--link <path>] <term> <description>")
+	}
+
+	dir, err := wiki.ResolveDir(*dirFlag)
+	if err != nil {
+		return err
+	}
+	term := fs.Arg(0)
+	desc := strings.Join(fs.Args()[1:], " ")
+	rel, err := wiki.AppendGlossaryTerm(dir, wiki.AddTermOptions{
+		File:        *fileFlag,
+		Term:        term,
+		Description: desc,
+		Aliases:     aliases,
+		Exact:       *exactFlag,
+		Link:        *linkFlag,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Added %q to %s\n", term, rel)
+	return nil
 }
 
 func cmdHarvest(args []string) error {

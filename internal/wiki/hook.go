@@ -9,11 +9,18 @@ import (
 )
 
 type hookStdin struct {
-	AgentType            string `json:"agent_type"`
-	Source               string `json:"source"`
-	Cwd                  string `json:"cwd"`
-	IsSubagent           bool   `json:"is_subagent"`
-	ParentConversationID string `json:"parent_conversation_id"`
+	AgentType                 string `json:"agent_type"`
+	Source                    string `json:"source"`
+	Cwd                       string `json:"cwd"`
+	IsSubagent                bool   `json:"is_subagent"`
+	IsSubagentCamel           bool   `json:"isSubagent"`
+	ParentConversationID      string `json:"parent_conversation_id"`
+	ParentConversationIDCamel string `json:"parentConversationId"`
+	ConversationID            string `json:"conversationId"`
+	SessionID                 string `json:"session_id"`
+	Prompt                    string `json:"prompt"`
+	LastUserInput             string `json:"lastUserInput"`
+	InvocationNum             *int   `json:"invocationNum"`
 }
 
 type agyHookOutput struct {
@@ -41,6 +48,21 @@ type claudeSpecificOutput struct {
 // first, then fails open (emitting {}) when disabled, invoked inside a
 // subagent, or when the vault is uninitialized.
 func RunHook(harness, vaultDir string, stdin io.Reader, stdout io.Writer) error {
+	return RunHookEvent("start", harness, vaultDir, stdin, stdout)
+}
+
+// RunHookEvent emits harness-specific hook JSON for "start" (SessionStart wake)
+// or "prompt" (turn-time on-demand term recall).
+func RunHookEvent(event, harness, vaultDir string, stdin io.Reader, stdout io.Writer) error {
+	switch strings.ToLower(strings.TrimSpace(event)) {
+	case "", "start":
+		event = "start"
+	case "prompt":
+		event = "prompt"
+	default:
+		return fmt.Errorf("unknown hook event %q (expected start or prompt)", event)
+	}
+
 	switch harness {
 	case "agy", "claude":
 	default:
@@ -54,12 +76,20 @@ func RunHook(harness, vaultDir string, stdin io.Reader, stdout io.Writer) error 
 
 	var meta hookStdin
 	if stdin != nil && !isTerminalReader(stdin) {
-		raw, _ := io.ReadAll(io.LimitReader(stdin, 64*1024))
+		raw, _ := io.ReadAll(io.LimitReader(stdin, 256*1024))
 		_ = json.Unmarshal(raw, &meta)
 	}
-	if strings.TrimSpace(meta.AgentType) != "" || meta.IsSubagent || strings.TrimSpace(meta.ParentConversationID) != "" {
+	if strings.TrimSpace(meta.AgentType) != "" ||
+		meta.IsSubagent ||
+		meta.IsSubagentCamel ||
+		strings.TrimSpace(meta.ParentConversationID) != "" ||
+		strings.TrimSpace(meta.ParentConversationIDCamel) != "" {
 		_, err := io.WriteString(stdout, "{}\n")
 		return err
+	}
+
+	if event == "prompt" {
+		return runPromptHook(harness, vaultDir, meta, stdout)
 	}
 
 	if !IsInitialized(vaultDir) {
@@ -83,19 +113,57 @@ func RunHook(harness, vaultDir string, stdin io.Reader, stdout io.Writer) error 
 		return werr
 	}
 
+	return encodeHookPayload(harness, "SessionStart", wakeText, stdout)
+}
+
+func runPromptHook(harness, vaultDir string, meta hookStdin, stdout io.Writer) error {
+	// agy PreInvocation fires before every model call in a turn; only recall on
+	// the initial invocation after a user prompt.
+	if harness == "agy" && meta.InvocationNum != nil && *meta.InvocationNum > 0 {
+		_, err := io.WriteString(stdout, "{}\n")
+		return err
+	}
+
+	promptText := strings.TrimSpace(meta.LastUserInput)
+	if promptText == "" {
+		promptText = strings.TrimSpace(meta.Prompt)
+	}
+	if promptText == "" {
+		_, err := io.WriteString(stdout, "{}\n")
+		return err
+	}
+
+	sessionID := strings.TrimSpace(meta.ConversationID)
+	if sessionID == "" {
+		sessionID = strings.TrimSpace(meta.SessionID)
+	}
+
+	res, err := Recall(vaultDir, promptText, RecallOptions{
+		Cwd:       meta.Cwd,
+		SessionID: sessionID,
+	})
+	if err != nil || strings.TrimSpace(res.Text) == "" {
+		_, werr := io.WriteString(stdout, "{}\n")
+		return werr
+	}
+
+	return encodeHookPayload(harness, "UserPromptSubmit", res.Text, stdout)
+}
+
+func encodeHookPayload(harness, claudeEvent, text string, stdout io.Writer) error {
 	var payload any
 	switch harness {
 	case "agy":
 		payload = agyHookOutput{
 			InjectSteps: []agyInjectStep{
-				{SystemMessage: &agySystemMessage{SystemMessage: wakeText}},
+				{SystemMessage: &agySystemMessage{SystemMessage: text}},
 			},
 		}
 	case "claude":
 		payload = claudeHookOutput{
 			HookSpecificOutput: &claudeSpecificOutput{
-				HookEventName:     "SessionStart",
-				AdditionalContext: wakeText,
+				HookEventName:     claudeEvent,
+				AdditionalContext: text,
 			},
 		}
 	}

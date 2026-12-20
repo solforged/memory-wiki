@@ -271,9 +271,9 @@ func hasURIScheme(target string) bool {
 	return false
 }
 
-// verifyRelativeTarget resolves target relative to the containing file's
-// directory (OKF v0.3 path resolution) and confirms it stays within vaultDir.
-func verifyRelativeTarget(vaultDir, fromRel, target string) error {
+// resolveRelativeTarget resolves target relative to the containing file's
+// directory (OKF v0.3 path resolution) and rejects vault escapes.
+func resolveRelativeTarget(fromRel, target string) (string, error) {
 	var relTarget string
 	if strings.HasPrefix(target, "/") {
 		relTarget = path.Clean(strings.TrimPrefix(target, "/"))
@@ -286,7 +286,51 @@ func verifyRelativeTarget(vaultDir, fromRel, target string) error {
 		}
 	}
 	if relTarget == ".." || strings.HasPrefix(relTarget, "../") {
-		return fmt.Errorf("escapes vault root")
+		return "", fmt.Errorf("escapes vault root")
+	}
+	return relTarget, nil
+}
+
+// extractBodyLinks returns deduplicated vault-relative link targets found in
+// doc.Body outside fenced code blocks and inline code spans.
+func extractBodyLinks(doc Document) []string {
+	var links []string
+	seen := make(map[string]bool)
+	lines := strings.Split(doc.Body, "\n")
+	inFence := false
+
+	for _, raw := range lines {
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		cleaned := inlineCodeRE.ReplaceAllString(raw, "")
+		for _, m := range mdLinkRE.FindAllStringSubmatch(cleaned, -1) {
+			target := parseLinkDestination(m[1])
+			if target == "" || strings.HasPrefix(target, "#") || hasURIScheme(target) {
+				continue
+			}
+			rel, err := resolveRelativeTarget(doc.RelPath, target)
+			if err != nil || seen[rel] {
+				continue
+			}
+			seen[rel] = true
+			links = append(links, rel)
+		}
+	}
+	return links
+}
+
+// verifyRelativeTarget resolves target relative to the containing file's
+// directory (OKF v0.3 path resolution) and confirms it stays within vaultDir.
+func verifyRelativeTarget(vaultDir, fromRel, target string) error {
+	relTarget, err := resolveRelativeTarget(fromRel, target)
+	if err != nil {
+		return err
 	}
 	full := filepath.Join(vaultDir, filepath.FromSlash(relTarget))
 	if _, err := os.Stat(full); err != nil {

@@ -137,6 +137,7 @@ func runRumdl(vaultDir string, files []string, explicitCfg string) ([]Finding, e
 		args = append(args,
 			"--no-config",
 			"--config", `global.disable = ["MD013"]`,
+			"--config", `MD025.front-matter-title = ""`,
 			"--config", "MD063.enabled = true",
 			"--config", `MD063.style = "sentence-case"`,
 			"--config", "MD063.preserve-cased-words = true",

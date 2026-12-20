@@ -27,7 +27,7 @@ Designed to sit directly on top of a plain Markdown vault synced via **Obsidian 
 memo init                                # Scaffold an OKF v0.3 vault at ~/wiki (or $MEMORY_DIR)
 memo wake [--mode auto|thin|rich]        # Render bounded context for a session
 memo log "Finished OKF v0.3 migration"   # Append `- HH:MM ...` to daily/YYYY-MM-DD.md
-memo lint [--strict]                     # Validate OKF v0.3 frontmatter, reserved files, and links
+memo lint [--strict] [--okf-only]        # Validate OKF v0.3 + rumdl (MD063), vale, and typos
 memo status                              # Show concept counts, stale concepts, and un-tended days
 memo search [--type project] [--stale] [regex]
 memo hook [--harness] <agy|claude>       # Emit SessionStart hook JSON

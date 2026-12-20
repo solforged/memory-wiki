@@ -177,9 +177,9 @@ title: Personal Knowledge Wiki
 description: Progressive-disclosure personal wiki covering identity, active focus, projects, investigations, and interests.
 ---
 
-# Knowledge Index
+# Knowledge index
 
-- [User Profile](user.md) — Durable portrait, working style, and core interests.
+- [User profile](user.md) — Durable portrait, working style, and core interests.
 - [Now](now.md) — Current focus and active threads.
 - [Changelog](log.md) — Chronological record of wiki updates.
 - ` + "`daily/`" + ` — Raw timestamped daily activity logs (untyped scratch).
@@ -190,7 +190,7 @@ description: Progressive-disclosure personal wiki covering identity, active focu
 		},
 		{
 			rel: "log.md",
-			content: fmt.Sprintf(`# Knowledge Log
+			content: fmt.Sprintf(`# Knowledge log
 
 ## %s
 
@@ -205,7 +205,7 @@ status: draft
 description: Compact user portrait for progressive disclosure across coding and research sessions.
 ---
 
-# User Profile
+# User profile
 
 ## Snapshot
 
@@ -215,7 +215,7 @@ Add 5-8 crisp lines here (who you are, core focus areas, and durable preferences
 
 Link or summarize deeper interests here and under ` + "`interests/`" + `.
 
-## Working Style
+## Working style
 
 Record durable habits, communication preferences, and recurring tools.
 `,
@@ -231,11 +231,11 @@ description: Current focus, active projects, and recent threads.
 
 # Now
 
-## Current Focus
+## Current focus
 
 - Summarize what you are working on this week.
 
-## Active Threads
+## Active threads
 
 - Link active pages under `+"`projects/`"+` or `+"`investigations/`"+`.
 `, staleAt),

@@ -397,6 +397,86 @@ func TestSearchAndHookGuards(t *testing.T) {
 	}
 }
 
+func TestLintWithExternalLintersAndDailyExclusion(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "wiki")
+	now := time.Date(2026, 12, 19, 17, 0, 0, 0, time.UTC)
+	if _, err := Init(dir, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendDailyLog(dir, "raw daily scratch should never be passed to external linters", now); err != nil {
+		t.Fatal(err)
+	}
+
+	binDir := t.TempDir()
+	argsLog := filepath.Join(t.TempDir(), "args.txt")
+	valeCfg := filepath.Join(t.TempDir(), "vale.ini")
+	if err := os.WriteFile(valeCfg, []byte("MinAlertLevel = suggestion\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	writeStub := func(name, script string) {
+		p := filepath.Join(binDir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeStub("rumdl", `
+printf 'rumdl:%s\n' "$*" >> `+argsLog+`
+printf '[{"file":"user.md","line":7,"column":3,"rule":"MD063","message":"Heading should use sentence case","severity":"warning"}]'
+exit 1
+`)
+	writeStub("vale", `
+printf 'vale:%s\n' "$*" >> `+argsLog+`
+printf '{"user.md":[{"Line":1,"Check":"LLMTics.HeadingDensity","Message":"dense","Severity":"suggestion"},{"Line":5,"Check":"LLMTics.EmDash","Message":"too many dashes","Severity":"warning"}]}'
+exit 0
+`)
+	writeStub("typos", `
+printf 'typos:%s\n' "$*" >> `+argsLog+`
+printf '{"type":"typo","path":"now.md","line_num":4,"byte_offset":0,"typo":"grey","corrections":["gray"]}\n'
+exit 2
+`)
+
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("MEMO_VALE_CONFIG", valeCfg)
+
+	findings, err := LintWithOptions(dir, LintOptions{Now: now, External: true})
+	if err != nil {
+		t.Fatalf("LintWithOptions: %v", err)
+	}
+
+	var sawRumdl, sawValeErr, sawValeWarn, sawTypos bool
+	for _, f := range findings {
+		switch {
+		case strings.Contains(f.Message, "[rumdl/MD063]") && f.Severity == SeverityError:
+			sawRumdl = true
+		case strings.Contains(f.Message, "[vale/LLMTics.EmDash]") && f.Severity == SeverityError:
+			sawValeErr = true
+		case strings.Contains(f.Message, "[vale/LLMTics.HeadingDensity]") && f.Severity == SeverityWarning:
+			sawValeWarn = true
+		case strings.Contains(f.Message, `[typos] "grey" should be gray`) && f.Severity == SeverityError:
+			sawTypos = true
+		}
+	}
+	if !sawRumdl || !sawValeErr || !sawValeWarn || !sawTypos {
+		t.Fatalf("missing expected external findings: %v", findings)
+	}
+
+	rawArgs, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawArgs), "daily/") {
+		t.Fatalf("external linters must skip daily/ logs, got args:\n%s", string(rawArgs))
+	}
+
+	// Explicit config with missing binary must return an explicit error.
+	t.Setenv("PATH", t.TempDir())
+	if _, err := LintWithOptions(dir, LintOptions{Now: now, External: true}); err == nil {
+		t.Fatalf("expected error when MEMO_VALE_CONFIG is set but vale is missing")
+	}
+}
+
 func jsonQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)

@@ -89,7 +89,7 @@ func RenderWake(vaultDir string, opts WakeOptions) (string, error) {
 
 	if mode == ModeRich {
 		if logs, err := RecentDailyLogs(vaultDir, days); err == nil && len(logs) > 0 {
-			b.WriteString("\n## Recent Daily Logs\n")
+			b.WriteString("\n## Recent daily logs\n")
 			for _, dl := range logs {
 				if dl.Content == "" {
 					continue

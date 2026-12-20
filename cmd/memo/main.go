@@ -13,7 +13,7 @@ import (
 	"github.com/solforged/memory-wiki/internal/wiki"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 func usage() {
 	fmt.Print(`memo - OKF v0.3 personal knowledge wiki CLI and progressive-disclosure wake hooks
@@ -22,15 +22,18 @@ Usage:
   memo init [--dir <path>]                         Scaffold an OKF v0.3 vault
   memo wake [--mode auto|thin|rich] [--cwd <dir>]  Render bounded session context
   memo log "<text>" | memo log -                   Append a timestamped entry to daily/YYYY-MM-DD.md
-  memo lint [--strict]                             Validate OKF v0.3 frontmatter and links
+  memo lint [--strict] [--okf-only]                Validate OKF v0.3, Markdown, prose, and spelling
   memo status                                      Show vault counts, freshness, and un-tended logs
   memo search [flags] [regex]                      Search concepts and daily logs with metadata filters
   memo hook [--harness] <agy|claude>               Emit SessionStart hook JSON for a coding harness
 
 Environment:
-  MEMORY_DIR     Override vault directory (default: ~/wiki)
-  MEMO_MODE      Override wake mode when --mode=auto (thin or rich)
-  MEMO_DISABLE   Set to 1 to make SessionStart hooks emit {}
+  MEMORY_DIR         Override vault directory (default: ~/wiki)
+  MEMO_MODE          Override wake mode when --mode=auto (thin or rich)
+  MEMO_DISABLE       Set to 1 to make SessionStart hooks emit {}
+  MEMO_RUMDL_CONFIG  Path to rumdl config for curated wiki Markdown lint
+  MEMO_VALE_CONFIG   Path to Vale config for curated wiki prose lint
+  MEMO_TYPOS_CONFIG  Path to typos config for curated wiki spelling lint
 `)
 }
 
@@ -184,6 +187,7 @@ func cmdLint(args []string) error {
 	fs := flag.NewFlagSet("lint", flag.ContinueOnError)
 	dirFlag := fs.String("dir", "", "vault directory")
 	strict := fs.Bool("strict", false, "exit non-zero on warnings as well as errors")
+	okfOnly := fs.Bool("okf-only", false, "skip external rumdl, vale, and typos linters")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -195,7 +199,10 @@ func cmdLint(args []string) error {
 	if err != nil {
 		return err
 	}
-	findings, err := wiki.Lint(dir, time.Now())
+	findings, err := wiki.LintWithOptions(dir, wiki.LintOptions{
+		Now:      time.Now(),
+		External: !*okfOnly,
+	})
 	if err != nil {
 		return err
 	}
